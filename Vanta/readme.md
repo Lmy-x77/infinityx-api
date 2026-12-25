@@ -493,6 +493,72 @@ Vanta.CreateSettings({
 
 ---
 
+## Status GUI
+
+Vanta ships with a built-in status overlay modeled after a developer stats panel. It is created automatically when `ShowGui = true` and parented to a hidden container (`gethui()` when available, otherwise `CoreGui`), with `protectgui`/`syn.protect_gui` applied where supported.
+
+### Layout
+
+- **Header tabs** — `Status` (active, accent underline) and `Options`.
+- **Header actions** — pin (locks dragging), reset (clears graphs + session timer), close (hides the panel).
+- **Stat cards** — CPU, Memory, FPS, each with a live sparkline.
+- **Info rows** — Game (`Place <PlaceId>`), Username, Session time (`HH:MM:SS`), Explorer rows (live workspace instance count), Editor tabs.
+- **Options tab** — rebindable toggle key, accent swatches, opacity/scale/update-rate sliders, live performance toggles, Target FPS / FPS cap sliders, and Rescan/Reapply/Restore actions.
+
+The panel is draggable by its header (unless pinned) and uses a themed scrollbar in the Options tab.
+
+### Live graphs
+
+| Card | Source | Notes |
+|---|---|---|
+| CPU | smoothed frame-time load vs 60 FPS budget | estimate; rises when the client falls behind |
+| Memory | `Stats:GetTotalMemoryUsageMb()` | real client memory, MB |
+| FPS | `1 / emaDt` from Heartbeat | smoothed real frame rate |
+
+Sparklines are rendered as pooled rotated line segments (no Drawing API required) and auto-scale to their buffer.
+
+### Keybind
+
+Default toggle key: `Insert`. Change it live in **Options → Toggle key** (click, then press any key), or programmatically:
+
+```lua
+Vanta.SetGuiKey(Enum.KeyCode.RightShift)
+Vanta.ToggleGui()
+```
+
+### GUI configuration
+
+| Key | Type | Default | Description |
+|---|---|---:|---|
+| `ShowGui` | boolean | `true` | Create the status overlay on start. |
+| `GuiToggleKey` | Enum.KeyCode | `Insert` | Key that shows/hides the panel. |
+| `GuiAccent` | Color3 | `(255,59,78)` | Accent color (underline, CPU line, controls, scrollbar). |
+| `GuiUpdateHz` | number | `10` | Graph/label refresh rate. |
+| `GuiOpacity` | number | `0.98` | Panel background opacity. |
+| `GuiScale` | number | `1` | UI scale multiplier. |
+
+Example:
+
+```lua
+Vanta.CreateSettings({
+    ShowGui = true,
+    GuiToggleKey = Enum.KeyCode.RightShift,
+    GuiAccent = Color3.fromRGB(64, 156, 255),
+    GuiUpdateHz = 12,
+})
+```
+
+### GUI API
+
+| Method | Description |
+|---|---|
+| `Vanta.ToggleGui()` | Show/hide the panel. |
+| `Vanta.SetGuiKey(keyCode)` | Rebind the toggle key. Returns `true` on success. |
+
+`Unload()` destroys the GUI and disconnects its render/input connections.
+
+---
+
 ## API Reference
 
 ### `Vanta.CreateSettings`
