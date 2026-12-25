@@ -636,7 +636,9 @@ local function new(class, props, parent)
     return o
 end
 local function corner(o, r) new("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
-local function stroke(o, c, t, tr) new("UIStroke", { Color = c, Thickness = t or 1, Transparency = tr or 0.4 }, o) end
+local function stroke(o, c, t, tr)
+    return new("UIStroke", { Color = c, Thickness = t or 1, Transparency = tr or 0.4 }, o)
+end
 local function tween(o, t, p, style)
     local tw = Tween:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quart, Enum.EasingDirection.Out), p)
     tw:Play(); return tw
