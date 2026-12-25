@@ -1,10 +1,18 @@
--- Aegis | exploit security / anti-detection library
--- CreateSettings(config) -> Set/Get -> Stats -> Unload
+-- Aegis | exploit security / anti-detection library + secure bootstrap
+-- CreateSettings(config) -> safeloadstring/Services -> Set/Get -> Stats -> Unload
 
-local Aegis = { Version = "1.2.0" }
+local Aegis = { Version = "1.3.0" }
 
 local genv = (getgenv and getgenv()) or shared
 if genv.Aegis and genv.Aegis.Unload then pcall(genv.Aegis.Unload) end
+
+--============================ RAW PRIMITIVES ===================--
+-- capturados antes de qualquer shield instalar
+
+local rawLoadstring   = loadstring
+local rawRequest      = request or (syn and syn.request) or (http and http.request) or http_request
+local rawHookfunction = hookfunction
+local rawHookmeta     = hookmetamethod
 
 --============================ ENV ============================--
 
@@ -14,8 +22,11 @@ local cloneref = missing("function", cloneref, function(...) return ... end)
 local Services = setmetatable({}, {
     __index = function(self, name)
         local ok, cache = pcall(function() return cloneref(game:GetService(name)) end)
-        if ok then rawset(self, name, cache); return cache end
-        error("Invalid Service: " .. tostring(name))
+        if ok and cache then
+            rawset(self, name, cache)
+            return cache
+        end
+        return nil
     end
 })
 
@@ -28,8 +39,8 @@ local ScriptContext   = Services.ScriptContext
 local Players         = Services.Players
 local LocalPlayer     = Players.LocalPlayer
 
-local hookfunction      = hookfunction
-local hookmetamethod    = hookmetamethod
+local hookfunction      = rawHookfunction
+local hookmetamethod    = rawHookmeta
 local getnamecallmethod = getnamecallmethod
 local checkcaller       = missing("function", checkcaller, function() return true end)
 local newcclosure       = missing("function", newcclosure, function(f) return f end)
@@ -45,10 +56,63 @@ local HiddenContainer = (function()
     return CoreGui
 end)()
 
+local function protectGui(gui)
+    if protectgui then pcall(protectgui, gui)
+    elseif syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
+end
+
 local canHook = type(hookfunction) == "function" and type(hookmetamethod) == "function"
 
 local function pack(...) return select("#", ...), { ... } end
 local function unpackn(t, n) return table.unpack(t, 1, n) end
+
+--============================ SECURE LOADER ====================--
+
+local function fetch(url)
+    if rawRequest then
+        local ok, res = pcall(rawRequest, { Url = url, Method = "GET" })
+        if ok and type(res) == "table" then
+            local body = res.Body or res.body
+            local code = res.StatusCode or res.status_code
+            if (code == nil or code == 200) and type(body) == "string" and #body > 0 then
+                return body
+            end
+        end
+    end
+    local ok, body = pcall(function() return game:HttpGet(url) end)
+    if ok and type(body) == "string" and #body > 0 then return body end
+    return nil, "fetch failed"
+end
+
+local function safeloadstring(source, opts)
+    if type(source) ~= "string" or #source == 0 then return nil, "invalid source" end
+    opts = opts or {}
+
+    local body, err
+    local isUrl = string.find(source, "^https?://") ~= nil
+
+    if isUrl then
+        for attempt = 1, (opts.Retries or 2) do
+            body, err = fetch(source)
+            if body then break end
+            task.wait(0.4 * attempt)
+        end
+        if not body then return nil, err end
+    else
+        body = source
+    end
+
+    local chunk, cerr = rawLoadstring(body, opts.ChunkName or "@aegis.safeload")
+    if not chunk then return nil, cerr end
+
+    if opts.UseGenv and setfenv then pcall(setfenv, chunk, genv) end
+
+    local ok, result = pcall(chunk)
+    if not ok then return nil, result end
+    if result == nil then return nil, "chunk returned nil" end
+
+    return result
+end
 
 --============================ DEFAULTS ========================--
 
@@ -309,12 +373,11 @@ local function installOutputShield()
         addRestore(function() genv.print = op; genv.warn = ow end)
     end)
     pcall(function()
-        local ol = loadstring
         genv.loadstring = newcclosure(function(code, name)
             if not checkcaller() then stats.Blocked += 1; return nil end
-            return ol(code, name)
+            return rawLoadstring(code, name)
         end)
-        addRestore(function() genv.loadstring = ol end)
+        addRestore(function() genv.loadstring = rawLoadstring end)
     end)
 end
 
@@ -623,6 +686,24 @@ local function Unload()
     genv.Aegis = nil
 end
 
+--============================ BOOTSTRAP API ====================--
+
+Aegis.Services        = Services
+Aegis.cloneref        = cloneref
+Aegis.missing         = missing
+Aegis.HiddenContainer = HiddenContainer
+Aegis.protectGui      = protectGui
+Aegis.safeloadstring  = safeloadstring
+Aegis.safeload        = safeloadstring
+Aegis.fetch           = fetch
+
+Aegis.Raw = {
+    loadstring    = rawLoadstring,
+    request       = rawRequest,
+    hookfunction  = rawHookfunction,
+    hookmetamethod = rawHookmeta,
+}
+
 --============================ API ==============================--
 
 function Aegis.CreateSettings(user)
@@ -664,5 +745,7 @@ function Aegis.Stats()
 end
 
 Aegis.Unload = Unload
+
+genv.Aegis = Aegis
 
 return Aegis
