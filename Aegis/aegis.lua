@@ -1,7 +1,7 @@
 -- Aegis | exploit security / anti-detection library
 -- CreateSettings(config) -> Set/Get -> Stats -> Unload
 
-local Aegis = { Version = "1.0.1" }
+local Aegis = { Version = "1.1.0" }
 
 local genv = (getgenv and getgenv()) or shared
 if genv.Aegis and genv.Aegis.Unload then pcall(genv.Aegis.Unload) end
@@ -25,6 +25,8 @@ local ContentProvider= Services.ContentProvider
 local CoreGui        = Services.CoreGui
 local LogService     = Services.LogService
 local ScriptContext  = Services.ScriptContext
+local Players        = Services.Players
+local LocalPlayer    = Players.LocalPlayer
 
 local hookfunction   = hookfunction
 local hookmetamethod = hookmetamethod
@@ -48,6 +50,7 @@ local canHook = type(hookfunction) == "function" and type(hookmetamethod) == "fu
 --============================ DEFAULTS ========================--
 
 local defaults = {
+    KickShield      = true,
     GcSpoof         = true,
     GcAmplitude     = 200,
     StatsSpoof      = true,
@@ -366,6 +369,13 @@ local function installMetamethods()
         local method = getnamecallmethod()
         if not checkcaller() and typeof(self) == "Instance" then
             local cls = self.ClassName
+
+            if cfg.KickShield and (method == "Kick" or method == "kick") and cls == "Player" then
+                if self.UserId == LocalPlayer.UserId then
+                    stats.Blocked += 1
+                    return nil
+                end
+            end
 
             if cfg.StatsSpoof and cls == "Stats" then
                 if method == "GetTotalMemoryUsageMb" or method == "getTotalMemoryUsageMb" then
