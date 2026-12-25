@@ -4,11 +4,10 @@
 
 **Exploit security and anti-detection library for Luau.**
 
-Single-file. Silent. Reversible. One chained `__namecall` dispatcher, one `__index` hook, full restore on unload.
+Single-file. Silent. Reversible. One chained `__namecall` dispatcher, one `__index` hook.
 
-![Luau](https://img.shields.io/badge/Luau-Client--Side-00A2FF?style=flat-square)
+![Version](https://img.shields.io/badge/Version-1.2.0-7C5CFF?style=flat-square)
 ![Build](https://img.shields.io/badge/Build-Single--File-111111?style=flat-square)
-![Version](https://img.shields.io/badge/Version-1.1.0-7C5CFF?style=flat-square)
 ![Output](https://img.shields.io/badge/Output-Silent-2EA043?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-6E7781?style=flat-square)
 
@@ -18,342 +17,160 @@ Single-file. Silent. Reversible. One chained `__namecall` dispatcher, one `__ind
 
 ## Overview
 
-Aegis hardens an exploit session against client-side detection vectors. It consolidates a dozen scattered bypass snippets into one organized, feature-detected, reversible library.
+Aegis consolidates client-side hardening into one organized library: memory telemetry spoofing, asset-scan filtering, hook introspection masking, output/log filtering, remote suppression, generic anti-cheat neutralization, and optional `__index` value spoofing.
 
-Design goals:
+There is **no anti-cheat-specific function**. `AcNeutralize` is generic and marker-based; targeting a particular system is done purely through configuration. See the [Adonis examples](#adonis-examples).
 
-1. **One hook per metamethod.** All namecall logic lives in a single dispatcher; all index spoofing in a single `__index` hook. Both chain the previous original, so Aegis coexists with other libraries.
-2. **Reversible.** Every hook, global replacement and connection is recorded and undone by `Unload()`.
-3. **Silent.** The library never prints or warns. `OutputShield` filters *other* scripts' output; Aegis itself emits nothing.
-4. **Feature-detected.** Missing executor functions degrade gracefully instead of erroring.
-
-> Use only in authorized or private environments. Defeating anti-cheat or moderation may violate platform rules and result in enforcement.
+> Server-side kicks and bans are network disconnects and cannot be blocked from the client. Use only in authorized or private environments.
 
 ---
 
 ## Table of Contents
 
-- [Ported & Improved](#ported--improved)
+- [Fixed in 1.2.0](#fixed-in-120)
 - [Requirements](#requirements)
 - [Installation](#installation)
-- [Quick Start](#quick-start)
-- [Configuration Reference](#configuration-reference)
-- [Modules](#modules)
-- [API Reference](#api-reference)
+- [Configuration](#configuration)
+- [API](#api)
 - [Examples](#examples)
-- [Load Order & Chaining](#load-order--chaining)
+- [Adonis Examples](#adonis-examples)
+- [Chaining](#chaining)
 - [Troubleshooting](#troubleshooting)
 - [Limitations](#limitations)
 - [Changelog](#changelog)
-- [License](#license)
 
 ---
 
-## Ported & Improved
+## Fixed in 1.2.0
 
-Mapping from the original standalone snippets to Aegis modules.
-
-| Original snippet | Aegis module | Status | Improvements |
-|---|---|---|---|
-| `gcinfo` / `collectgarbage` oscillation | `GcSpoof` | Ported | Same `acos(cos(pi*t))` math, `newcclosure`, restore, counters, randomized amplitude loop. |
-| `Stats:GetTotalMemoryUsageMb` (namecall + index) | `StatsSpoof` | Ported + fixed | Original `hookfunction` branch returned nothing when `checkcaller()` was true. Aegis falls back to the original. |
-| `Stats:GetMemoryUsageMbForTag` | `StatsSpoof` | Ported + improved | Baseline cached **per tag** instead of a single Gui value. |
-| `ContentProvider:PreloadAsync` asset substitution | `PreloadShield` | Ported | Both namecall and `__index` paths, shuffled tables, restore. |
-| `GetFocusedTextBox` hide | `TextBoxShield` | Ported (different check) | Uses `IsDescendantOf(HiddenContainer)` instead of matching the identity-error string. |
-| `newproxy` keepalive | `ProxyShield` | Ported | Pruning loop, restore. |
-| HookPro `debug.info` mask | `HookShield` | Ported | Weak-keyed registry. |
-| HookPro `hookfunction` / `hookmetamethod` wrappers | `HookShield` | Ported | Registry chains originals across nested hooks. |
-| HookPro `getgc` filter | `GcFilter` | Ported | Filters `Detected` / `Anti` / `ACLI` / `MainDetection`. |
-| HookPro `print` / `warn` / `loadstring` | `OutputShield` | Ported | Restore of all three globals. |
-| HookPro `LogService` / `ScriptContext` filter | `LogShield` | Ported | Connection functions restored on unload. |
-| HookPro `FireServer` detect-remote block | `RemoteShield` | Ported | Configurable `RemotePatterns`. |
-| HookPro Adonis `Detected` / `Kill` / `AddLog` / `ACLI` | `AcNeutralize` | Ported | Budgeted GC scan (yields every 250 entries). |
-| `ReportPhysicsFPS` block | `FpsReportShield` | Ported + fixed | Original compared `Args[1]` (the instance) instead of the argument, and used `wait(math.huge)` which hangs the calling thread. Aegis returns `nil`. |
-| HookPro `GetAttribute` / `GetPropertyChangedSignal` block | — | **Not ported** | See [Limitations](#limitations). |
-| HookPro `indexInstance` / `newindexInstance` / `namecallInstance` kick-table patch | — | **Not ported** | See [Limitations](#limitations). |
-| — | `AntiKick` | New | Local-player `Kick` suppression inside the shared dispatcher. |
-| — | `IndexShield` | New | Generic `__index` value spoofing by class/property. |
+| Issue | Fix |
+|---|---|
+| `Cannot use '...' outside of a vararg function` | All bare `(...)` removed. Every hook captures `select("#", ...)` into a table and forwards with `table.unpack(args, 1, n)`. |
+| `collectgarbage` wrapper called the original twice on failure | Single forward path; `"count"` short-circuits before calling. |
+| `debug.info` used `table.unpack(a)` without a count | Uses the captured count, so `nil` holes no longer truncate. |
+| `getgc` filter hid tables from your own scripts | Now returns the untouched list when `checkcaller()` is true. |
+| `AcNeutralize` was a one-shot scan | Rescan loop (`AcRescan`, `AcRescanInterval`, `AcRescanDuration`) + manual `Rescan()`. |
+| Rescans re-hooked the same functions | Weak-keyed `patched` set dedupes. |
+| Any table with a `Detected` field was hooked | Marker scoring with `AcMinScore`. |
+| `table.clear(ACLI)` wiped admin state unconditionally | Opt-in via `AcClearLogs` (default `false`). |
+| Preload namecall path dropped extra arguments | Argument list is mutated in place and forwarded intact. |
+| `Unload` left registries populated | `patched` and `hookRegistry` are cleared. |
 
 ---
 
 ## Requirements
 
-### Minimum
-
-- Luau executor environment.
-- `hookfunction` **and** `hookmetamethod` for full functionality.
-
-If either is missing, `canHook` is false and hook-based modules are skipped. Non-hook modules (`OutputShield`, `LogShield`, `GcFilter`) still install where their dependencies exist.
-
-### Optional executor functions
-
-| Function | Used by |
-|---|---|
-| `newcclosure` | All hooks (falls back to identity wrapper). |
-| `checkcaller` | All shields (falls back to `true`, which disables spoofing for safety). |
-| `getrenv` | `GcSpoof`, `ProxyShield`. |
-| `getgc` | `GcFilter`, `AcNeutralize`. |
-| `getconnections` | `LogShield`. |
-| `setreadonly` | `AcNeutralize`. |
-| `cloneref` | Service isolation. |
-| `gethui` | `TextBoxShield` hidden-container resolution. |
+- `hookfunction` **and** `hookmetamethod` — required for hook-based modules.
+- `getgc` — `GcFilter`, `AcNeutralize`.
+- `getrenv` — `GcSpoof`, `ProxyShield`.
+- `getconnections` — `LogShield`.
+- `getconstants` — namecall-detector attribution in `AcNeutralize`.
+- `setreadonly` — only needed for `AcClearLogs`.
+- `checkcaller` — if absent it falls back to `true`, which disables suppression for safety.
+- `newcclosure`, `cloneref`, `gethui` — optional, used when present.
 
 ---
 
 ## Installation
 
 ```lua
-local Aegis = loadstring(game:HttpGet("https://your-host/Aegis.lua"))()
+local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+
 Aegis.CreateSettings({})
 ```
 
-Versioned:
-
-```lua
-local Aegis = loadstring(game:HttpGet("https://your-host/aegis/1.1.0/Aegis.lua"))()
-```
-
-Local:
-
-```lua
-local Aegis = loadstring(readfile("Aegis.lua"))()
-```
-
-`CreateSettings` unloads any previous Aegis instance first, so re-executing is safe.
+Re-executing is safe — `CreateSettings` unloads the previous instance first.
 
 ---
 
-## Quick Start
+## Configuration
 
-```lua
-local Aegis = loadstring(game:HttpGet("https://your-host/Aegis.lua"))()
-
-Aegis.CreateSettings({
-    AntiKick      = true,
-    GcSpoof       = true,
-    StatsSpoof    = true,
-    PreloadShield = true,
-    HookShield    = true,
-    RemoteShield  = true,
-})
-```
-
-Nothing is printed. Inspect state through `Stats()`:
-
-```lua
-local s = Aegis.Stats()
--- s.Blocked, s.Spoofed, s.Filtered, s.Neutralized
-```
-
-Unload and restore everything:
-
-```lua
-Aegis.Unload()
-```
-
----
-
-## Configuration Reference
+### Shields
 
 | Key | Type | Default | Description |
 |---|---|---:|---|
-| `AntiKick` | boolean | `true` | Swallow `Player:Kick` for the local player. |
-| `GcSpoof` | boolean | `true` | Hook `gcinfo` and `collectgarbage("count")`. |
-| `GcAmplitude` | number | `200` | Oscillation amplitude for the GC fake value. |
-| `StatsSpoof` | boolean | `true` | Spoof `Stats` memory readouts. |
-| `StatsJitter` | number | `10` | Random ± jitter on total memory. |
+| `KickShield` | boolean | `true` | Swallow client-side `Player:Kick` for the local player. |
+| `GcSpoof` | boolean | `true` | Oscillating fake value for `gcinfo` / `collectgarbage("count")`. |
+| `GcAmplitude` | number | `200` | Wave amplitude. |
+| `StatsSpoof` | boolean | `true` | Spoof `Stats` memory readouts (namecall + index). |
+| `StatsJitter` | number | `10` | ± jitter on total memory. |
 | `PreloadShield` | boolean | `true` | Substitute asset lists in `PreloadAsync` scans. |
 | `TextBoxShield` | boolean | `true` | Hide focused textboxes inside the hidden container. |
 | `ProxyShield` | boolean | `true` | Keep `newproxy` objects referenced. |
 | `HookShield` | boolean | `true` | Mask hooks from `debug.info`; wrap hook APIs. |
-| `GcFilter` | boolean | `true` | Hide anti-cheat tables from `getgc`. |
+| `GcFilter` | boolean | `true` | Hide anti-cheat tables from other scripts' `getgc`. |
 | `OutputShield` | boolean | `true` | Filter `print`/`warn`; gate `loadstring`. |
 | `LogShield` | boolean | `true` | Filter `LogService` / `ScriptContext` connections. |
 | `RemoteShield` | boolean | `true` | Swallow `FireServer` to matching remotes. |
-| `FpsReportShield` | boolean | `true` | Block `ReportPhysicsFPS` telemetry. |
-| `AcNeutralize` | boolean | `false` | No-op Adonis-style detection functions. Aggressive. |
-| `IndexShield` | boolean | `false` | Enable `__index` value spoofing. |
-| `IndexSpoofs` | table | `{}` | `{ [ClassName] = { [property] = value } }`. |
-| `RemotePatterns` | table | see below | Lowercase substrings matched against remote names. |
+| `FpsReportShield` | boolean | `true` | Block `ReportPhysicsFPS`. |
+| `IndexShield` | boolean | `false` | `__index` value spoofing. |
+| `IndexSpoofs` | table | `{}` | `{ [ClassName] = { [prop] = value } }`. |
+| `RemotePatterns` | table | see source | Remote-name substrings. |
 
-Default `RemotePatterns`:
+### Anti-cheat neutralization
 
-```lua
-{ "detect", "check", "ban", "anticheat", "skidevent", "report" }
-```
+| Key | Type | Default | Description |
+|---|---|---:|---|
+| `AcNeutralize` | boolean | `false` | Enable the marker-based scan. |
+| `AcMinScore` | number | `2` | Minimum marker score before a table is touched. |
+| `AcRescan` | boolean | `true` | Repeat the scan after install. |
+| `AcRescanInterval` | number | `4` | Seconds between rescans. |
+| `AcRescanDuration` | number | `60` | Total rescan window. |
+| `AcScanBatch` | number | `250` | GC entries before yielding. |
+| `AcClearLogs` | boolean | `false` | Also clear the `ACLI` log table. Destructive. |
 
----
+### Marker scoring
 
-## Modules
+| Marker | Points |
+|---|---:|
+| `Detected` is a function | 1 |
+| `Kill` is a function | 1 |
+| `AddLog` is a function | 1 |
+| `ACLI` is a table | 1 |
+| `Variables` is a table | 1 |
+| `MainDetection` present | 1 |
+| `namecallInstance` present | 2 |
+| `indexInstance` shaped `{"kick", fn}` | 2 |
+| `newindexInstance` shaped `{"kick", fn}` | 2 |
 
-### GcSpoof
-
-Replaces the Lua GC readout with a smooth triangle wave:
-
-```text
-value = floor(base + (acos(cos(pi * t)) / pi * amp * 2) - amp)
-```
-
-`t` advances on `RunService.Stepped` at two rates depending on wave direction, producing a natural-looking rise/fall. Amplitude is re-randomized every 0.1–1.0 s around `GcAmplitude ± 200`.
-
-Both `gcinfo()` and `collectgarbage("count")` return the same wave, so cross-checks agree.
-
-### StatsSpoof
-
-Covers both call styles:
-
-- **Namecall:** `Stats:GetTotalMemoryUsageMb()`, `Stats:GetMemoryUsageMbForTag(tag)`.
-- **Index:** `Stats.GetTotalMemoryUsageMb(Stats)`, same for the tag variant.
-
-Total memory uses a frozen baseline plus per-frame jitter. Tag memory keeps a **per-tag baseline cache** captured lazily on first read, plus a small ±0.1 jitter.
-
-`checkcaller()` is respected: your own scripts read real values.
-
-### PreloadShield
-
-At install, builds two asset tables:
-
-- `coreAssets` — non-`rbxassetid://` entries reported by a `PreloadAsync({CoreGui})` pass.
-- `gameAssets` — `rbxassetid://` images from `ImageLabel`s outside `CoreGui`.
-
-When a game script calls `PreloadAsync` with `CoreGui` or `game` as the first element, Aegis swaps the list for a shuffled copy of the corresponding benign table. Both namecall and direct-index call paths are covered.
-
-### TextBoxShield
-
-Wraps `UserInputService:GetFocusedTextBox()`. If the returned textbox is a descendant of the hidden container (`gethui()` when available, else `CoreGui`), returns `nil`.
-
-### ProxyShield
-
-Hooks `newproxy` and keeps every created proxy referenced, defeating detection that watches for proxy collection. A `Stepped` loop prunes dead entries.
-
-### HookShield
-
-Three parts:
-
-1. `debug.info` maps a hooked function back to its registered original before delegating.
-2. `hookfunction` is wrapped so every replacement registers `replacement → original`.
-3. `hookmetamethod` is wrapped the same way.
-
-The registry is weak-keyed, so it does not retain dead closures. Hooks installed by **other** libraries after Aegis are registered automatically.
-
-### GcFilter
-
-Wraps `getgc` and drops tables containing `Detected`, `Anti`, `ACLI`, or `MainDetection`. Non-table entries pass through untouched.
-
-### OutputShield
-
-- `print` / `warn`: drop the call entirely if any argument matches an exploit pattern.
-- `loadstring`: returns `nil` when `checkcaller()` is false.
-
-Aegis itself never calls `print` or `warn`.
-
-### LogShield
-
-Rewrites the `Function` of every existing connection on `LogService.MessageOut` and `ScriptContext.Error`, dropping messages/stacks that match exploit patterns. Originals are restored on unload.
-
-### RemoteShield / FpsReportShield
-
-Inside the shared dispatcher:
-
-- `FpsReportShield` blocks `FireServer("ReportPhysicsFPS")` on `RemoteEvent`.
-- `RemoteShield` blocks `FireServer` when the remote's name matches any `RemotePatterns` substring.
-
-Both return `nil` rather than yielding, so the calling thread continues normally.
-
-### AcNeutralize
-
-Budgeted `getgc(true)` scan (yields every 250 entries) that, for Adonis-style tables:
-
-- hooks `Detected` → `false`
-- hooks `Kill` → no-op (only when a `Variables` field is present)
-- unlocks and clears `ACLI`, hooks `AddLog` → no-op
-
-Off by default because it is the most invasive module.
-
-### IndexShield
-
-Single `__index` hook. When the caller is not you and `IndexSpoofs[self.ClassName][idx]` exists, that value is returned. Everything else delegates to the original.
-
-Keep the spoof map small — this hook runs on every property read in the VM.
-
-### AntiKick
-
-Inside the same dispatcher: if the method is `Kick`, the instance is a `Player`, and `UserId` matches the local player, the call is swallowed and counted.
-
-Set `AntiKick = false` when Vanta's `AntiKick` is enabled, so only one library owns the kick path.
+Actions on a matched table: `Detected` → `false`, `Kill` → no-op (only with `Variables`), `AddLog` → no-op, kick-table handlers → no-op, and a `getconstants`-confirmed namecall detector → `false`.
 
 ---
 
-## API Reference
+## API
 
-### `Aegis.CreateSettings(config)`
-
-Installs enabled modules. Unloads a running instance first. Fills missing keys from defaults.
-
-```lua
-Aegis.CreateSettings({ AcNeutralize = true })
-```
-
-Returns `Aegis`.
-
-### `Aegis.Set(key, value)`
-
-Updates a config key. Returns `false` for unknown keys.
-
-```lua
-Aegis.Set("StatsJitter", 6)
-```
-
-> Modules read `cfg` live, so toggles like `AntiKick`, `RemoteShield` and `IndexShield` take effect immediately. Modules that install hooks at start (`GcSpoof`, `HookShield`, …) require `CreateSettings` again to re-install.
-
-### `Aegis.Get(key)`
-
-```lua
-local patterns = Aegis.Get("RemotePatterns")
-```
-
-### `Aegis.AddIndexSpoof(className, property, value)`
-
-Adds a spoof entry and enables `IndexShield`.
-
-```lua
-Aegis.AddIndexSpoof("Humanoid", "WalkSpeed", 16)
-```
-
-### `Aegis.Stats()`
-
-| Field | Meaning |
+| Method | Description |
 |---|---|
-| `Blocked` | Kick / remote / textbox / loadstring calls suppressed. |
-| `Spoofed` | Memory or index reads served a fake value. |
-| `Filtered` | Output, log, GC or preload entries filtered. |
-| `Neutralized` | Anti-cheat functions no-opped. |
-
-### `Aegis.Unload()`
-
-Disconnects connections, then runs restore closures in reverse order: metamethods, hooked functions, replaced globals, connection functions.
-
-### `Aegis.Version`
-
-Version string.
+| `Aegis.CreateSettings(cfg)` | Install; unloads previous instance first. |
+| `Aegis.Set(key, value)` | Update a key. `false` for unknown keys. |
+| `Aegis.Get(key)` | Read a key. |
+| `Aegis.Rescan()` | Run an extra anti-cheat scan now. |
+| `Aegis.AddIndexSpoof(class, prop, value)` | Add an index spoof and enable `IndexShield`. |
+| `Aegis.Stats()` | `{ Blocked, Spoofed, Filtered, Neutralized }`. |
+| `Aegis.Unload()` | Restore all hooks, globals and connections. |
+| `Aegis.Version` | Version string. |
 
 ---
 
 ## Examples
 
-> All examples avoid `print` / `warn`, matching the library's silent contract.
-
-### 1. Aegis alone — full security
+### 1. Default hardening
 
 ```lua
-local Aegis = loadstring(game:HttpGet("https://your-host/Aegis.lua"))()
+local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+if not game:IsLoaded() then game.Loaded:Wait() end
+Aegis.CreateSettings({})
+```
 
+### 2. Everything on
+
+```lua
 Aegis.CreateSettings({
-    AntiKick        = true,
+    KickShield      = true,
     GcSpoof         = true,
-    GcAmplitude     = 220,
     StatsSpoof      = true,
-    StatsJitter     = 8,
     PreloadShield   = true,
     TextBoxShield   = true,
     ProxyShield     = true,
@@ -365,52 +182,21 @@ Aegis.CreateSettings({
     FpsReportShield = true,
     AcNeutralize    = true,
     IndexShield     = true,
-    RemotePatterns  = { "detect", "check", "ban", "anticheat", "skidevent", "report", "log", "flag" },
 })
 
 Aegis.AddIndexSpoof("Humanoid", "WalkSpeed", 16)
 Aegis.AddIndexSpoof("Humanoid", "JumpPower", 50)
-Aegis.AddIndexSpoof("Humanoid", "JumpHeight", 7.2)
 ```
 
-### 2. Aegis + Vanta — no kick conflict
-
-```lua
-local Vanta = loadstring(game:HttpGet("https://your-host/Vanta.lua"))()
-Vanta.CreateSettings({
-    AntiKick = true,
-    ShowGui  = true,
-})
-
-local Aegis = loadstring(game:HttpGet("https://your-host/Aegis.lua"))()
-Aegis.CreateSettings({
-    AntiKick = false,   -- Vanta owns the kick path
-})
-```
-
-### 3. Full stack — Vanta + Cortex + Aegis
-
-```lua
-local Aegis = loadstring(game:HttpGet("https://your-host/Aegis.lua"))()
-Aegis.CreateSettings({ AntiKick = false, HookShield = true })
-
-local Vanta = loadstring(game:HttpGet("https://your-host/Vanta.lua"))()
-Vanta.CreateSettings({ AntiKick = true, QualityLevel = 1, ShowGui = true })
-
-local Cortex = loadstring(game:HttpGet("https://your-host/Cortex.lua"))()
-local esp = Cortex:Create("Players", { Players = true, Enabled = false })
-Cortex:CreateGui(esp)
-```
-
-Aegis first so `HookShield` registers the hooks Vanta and Cortex install afterwards.
-
-### 4. Memory-only profile
+### 3. Memory-only
 
 ```lua
 Aegis.CreateSettings({
-    AntiKick      = false,
     GcSpoof       = true,
+    GcAmplitude   = 260,
     StatsSpoof    = true,
+    StatsJitter   = 6,
+    KickShield    = false,
     PreloadShield = false,
     TextBoxShield = false,
     ProxyShield   = false,
@@ -423,101 +209,247 @@ Aegis.CreateSettings({
 })
 ```
 
-### 5. Low-footprint profile (weakest devices)
-
-Disables the modules that add per-frame work or scan the GC.
+### 4. Low footprint (weak devices)
 
 ```lua
 Aegis.CreateSettings({
-    AntiKick      = true,
-    GcSpoof       = false,
-    StatsSpoof    = false,
-    ProxyShield   = false,
-    AcNeutralize  = false,
-    IndexShield   = false,
-    PreloadShield = true,
-    HookShield    = true,
-    RemoteShield  = true,
+    GcSpoof      = false,
+    StatsSpoof   = false,
+    ProxyShield  = false,
+    IndexShield  = false,
+    AcNeutralize = false,
+    KickShield   = true,
+    HookShield   = true,
+    RemoteShield = true,
 })
 ```
 
-### 6. Custom remote filtering
+### 5. Stealth-only (no telemetry spoofing)
 
 ```lua
 Aegis.CreateSettings({
-    RemotePatterns = { "anticheat", "moderation", "staff", "flag", "telemetry" },
+    GcSpoof       = false,
+    StatsSpoof    = false,
+    PreloadShield = true,
+    TextBoxShield = true,
+    HookShield    = true,
+    GcFilter      = true,
+    OutputShield  = true,
+    LogShield     = true,
+})
+```
+
+### 6. Custom remote patterns
+
+```lua
+Aegis.CreateSettings({
+    RemotePatterns = { "anticheat", "moderation", "watchdog", "telemetry", "staff" },
 })
 ```
 
 Extend at runtime:
 
 ```lua
-local patterns = Aegis.Get("RemotePatterns")
-patterns[#patterns + 1] = "watchdog"
+local p = Aegis.Get("RemotePatterns")
+p[#p + 1] = "reportabuse"
 ```
 
-### 7. Index spoofing without touching config tables
+### 7. Index spoofing
 
 ```lua
-Aegis.CreateSettings({})
-
+Aegis.CreateSettings({ IndexShield = true })
 Aegis.AddIndexSpoof("Humanoid", "WalkSpeed", 16)
-Aegis.AddIndexSpoof("Humanoid", "JumpPower", 50)
+Aegis.AddIndexSpoof("Humanoid", "JumpHeight", 7.2)
 Aegis.AddIndexSpoof("Workspace", "Gravity", 196.2)
 ```
 
 ### 8. Live toggling
 
 ```lua
-Aegis.Set("RemoteShield", false)   -- let a legit remote through
-Aegis.Set("AntiKick", true)
+Aegis.Set("RemoteShield", false)
 Aegis.Set("StatsJitter", 4)
+Aegis.Set("KickShield", true)
 ```
 
-### 9. Surfacing counters in a GUI instead of the console
+### 9. Counters in a GUI (no console output)
 
 ```lua
-local label = Instance.new("TextLabel")
--- parent / style the label as needed
-
 RunService.Heartbeat:Connect(function()
     local s = Aegis.Stats()
-    label.Text = ("blocked %d | spoofed %d | filtered %d")
-        :format(s.Blocked, s.Spoofed, s.Filtered)
+    label.Text = ("blocked %d | spoofed %d | filtered %d | neutralized %d")
+        :format(s.Blocked, s.Spoofed, s.Filtered, s.Neutralized)
 end)
 ```
 
-### 10. Session teardown
+### 10. Teardown and re-apply
 
 ```lua
 Aegis.Unload()
-```
-
-Re-applying a different profile later is a single call — `CreateSettings` unloads first.
-
-```lua
-Aegis.CreateSettings({ AntiKick = true, AcNeutralize = true })
+Aegis.CreateSettings({ AcNeutralize = true, AcMinScore = 3 })
 ```
 
 ---
 
-## Load Order & Chaining
+## Adonis Examples
 
-Aegis installs exactly one `__namecall` hook and one `__index` hook. Each stores the previous original and delegates to it for anything it does not handle.
+All of these use the **generic** options. There is no Adonis-specific function.
+
+### A1. Standard Adonis profile
+
+```lua
+local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+Aegis.CreateSettings({
+    AcNeutralize     = true,
+    AcMinScore       = 3,
+    AcRescan         = true,
+    AcRescanInterval = 4,
+    AcRescanDuration = 60,
+
+    KickShield       = true,
+    HookShield       = true,
+    GcFilter         = true,
+    RemoteShield     = true,
+    RemotePatterns   = { "detect", "check", "ban", "anticheat", "skidevent", "flag", "log" },
+
+    GcSpoof          = false,
+    StatsSpoof       = false,
+    PreloadShield    = false,
+    TextBoxShield    = false,
+    ProxyShield      = false,
+    OutputShield     = false,
+    LogShield        = false,
+    FpsReportShield  = false,
+    IndexShield      = false,
+})
+```
+
+### A2. Strict attribution (least intrusive)
+
+Only tables with strong multi-marker evidence are touched.
+
+```lua
+Aegis.CreateSettings({
+    AcNeutralize   = true,
+    AcMinScore     = 5,
+    AcClearLogs    = false,
+    KickShield     = true,
+    HookShield     = true,
+    GcFilter       = true,
+    RemoteShield   = false,
+})
+```
+
+### A3. Late-loading Adonis
+
+```lua
+Aegis.CreateSettings({
+    AcNeutralize     = true,
+    AcMinScore       = 3,
+    AcRescan         = true,
+    AcRescanInterval = 5,
+    AcRescanDuration = 180,
+})
+
+task.delay(30, function()
+    if getgenv().Aegis then Aegis.Rescan() end
+end)
+```
+
+### A4. Aggressive (private testing only)
+
+```lua
+Aegis.CreateSettings({
+    AcNeutralize     = true,
+    AcMinScore       = 2,
+    AcClearLogs      = true,
+    AcRescanInterval = 3,
+    AcRescanDuration = 120,
+
+    KickShield       = true,
+    HookShield       = true,
+    GcFilter         = true,
+    RemoteShield     = true,
+    FpsReportShield  = true,
+    RemotePatterns   = { "detect", "check", "ban", "anticheat", "skidevent", "flag", "log", "report" },
+})
+```
+
+### A5. Adonis + movement spoofing
+
+```lua
+Aegis.CreateSettings({
+    AcNeutralize = true,
+    AcMinScore   = 3,
+    IndexShield  = true,
+    KickShield   = true,
+    HookShield   = true,
+})
+
+Aegis.AddIndexSpoof("Humanoid", "WalkSpeed", 16)
+Aegis.AddIndexSpoof("Humanoid", "JumpPower", 50)
+```
+
+### A6. Adonis + Vanta (no kick conflict)
+
+```lua
+local Vanta = loadstring(game:HttpGet("https://your-host/Vanta.lua"))()
+Vanta.CreateSettings({ AntiKick = true })
+
+local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+Aegis.CreateSettings({
+    KickShield   = false,   -- Vanta owns the kick path
+    AcNeutralize = true,
+    AcMinScore   = 3,
+    HookShield   = true,
+    GcFilter     = true,
+    RemoteShield = true,
+})
+```
+
+### A7. Full stack — Aegis + Vanta + Cortex
+
+```lua
+local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+Aegis.CreateSettings({ KickShield = false, AcNeutralize = true, AcMinScore = 3, HookShield = true })
+
+local Vanta = loadstring(game:HttpGet("https://your-host/Vanta.lua"))()
+Vanta.CreateSettings({ AntiKick = true, QualityLevel = 1, ShowGui = true })
+
+local Cortex = loadstring(game:HttpGet("https://your-host/Cortex.lua"))()
+local esp = Cortex:Create("Players", { Players = true, Enabled = false })
+Cortex:CreateGui(esp)
+```
+
+Load Aegis first so `HookShield` registers the hooks the other two install afterwards.
+
+### A8. Verifying coverage without prints
+
+```lua
+local s = Aegis.Stats()
+statusLabel.Text = ("neutralized %d | blocked %d"):format(s.Neutralized, s.Blocked)
+```
+
+If `Neutralized` stays at `0`, the tables did not reach `AcMinScore` — lower it or extend `AcRescanDuration`.
+
+---
+
+## Chaining
+
+Aegis installs exactly one `__namecall` hook and one `__index` hook, each delegating to the previous original.
 
 ```text
 game.__namecall
-    └── Aegis dispatcher        (AntiKick / Stats / Preload / TextBox / Remotes)
-            └── Vanta hook      (AntiKick, if enabled)
+    └── Aegis dispatcher
+            └── Vanta hook (if loaded after)
                     └── original namecall
 ```
 
-Consequences:
-
-- Load order does not break anything; the chain is built automatically.
-- Only one library should own `Kick`. Use `Aegis.AntiKick = false` when Vanta's is on.
-- `HookShield` wraps the global hook APIs, so later hooks from any library register in the registry and are masked from `debug.info`.
-- `Unload()` restores in reverse order, unwinding cleanly even with other libraries loaded afterwards.
+- Load order does not break the chain.
+- Only one library should own `Kick`: set `KickShield = false` when Vanta's `AntiKick` is on.
+- `HookShield` wraps the global hook APIs, so later hooks from any library are registered and masked from `debug.info`.
+- `Unload()` restores in reverse order.
 
 ---
 
@@ -525,54 +457,60 @@ Consequences:
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Nothing is spoofed. | `checkcaller` missing → fallback returns `true`. | Use an executor exposing `checkcaller`. |
-| No hooks installed at all. | `hookfunction` / `hookmetamethod` missing. | Use a full-featured executor. |
+| `Cannot use '...' outside of a vararg function` | Old build. | Use 1.2.0. |
+| Nothing is spoofed. | `checkcaller` missing → fallback `true`. | Use an executor exposing `checkcaller`. |
+| No hooks at all. | `hookfunction` / `hookmetamethod` missing. | Use a full-featured executor. |
+| `Neutralized` stays 0. | Score below threshold, or tables loaded late. | Lower `AcMinScore`, raise `AcRescanDuration`, call `Rescan()`. |
 | GC value looks flat. | `getrenv` missing. | Requires `getrenv`. |
-| Preload shield does nothing. | Game passes a different first element. | Only `CoreGui` / `game` first elements are intercepted. |
-| Textbox still detected. | GUI is not inside the hidden container. | Parent your GUI to `gethui()`. |
-| Log filter misses messages. | Connections were created after install. | Re-run `CreateSettings` after the game finishes loading. |
-| Kick still happens. | Server-side disconnect, or `AntiKick` disabled. | Client-side suppression cannot stop server disconnects. |
-| Anti-cheat still reacts. | Custom layout, not Adonis-style. | `AcNeutralize` only matches common field names. |
-| Frame drops after enabling. | `IndexShield` hooks every read; GC scan running. | Trim `IndexSpoofs`, disable `AcNeutralize`. |
-| Legit remote stopped working. | Name matches `RemotePatterns`. | Narrow the pattern list. |
+| Preload shield does nothing. | First element is not `CoreGui` / `game`. | Only those are intercepted. |
+| Textbox still detected. | GUI outside the hidden container. | Parent your GUI to `gethui()`. |
+| Log filter misses messages. | Connections created after install. | Re-run `CreateSettings` later. |
+| Legit remote stopped working. | Name matches `RemotePatterns`. | Narrow the list. |
+| Still kicked. | Server-side disconnect. | Not blockable client-side. |
 
 ---
 
 ## Limitations
 
-- **Not ported from HookPro:** `GetAttribute` / `GetAttributeChangedSignal` suppression, and `GetPropertyChangedSignal` / `Changed` suppression for `WalkSpeed` / `JumpPower`.
-- **Not ported from HookPro:** Adonis `indexInstance` / `newindexInstance` / `namecallInstance` kick-table patching and the `getconstants` scan for the namecall detector.
-- `GcSpoof` sets its baseline immediately at install; it does not wait for `game:IsLoaded()` or for GC to reach a peak. Install after the game settles for a more stable baseline.
-- `TextBoxShield` only hides textboxes inside the hidden container, not arbitrary protected GUIs.
-- `AcNeutralize` matches common Adonis field names; custom anti-cheats differ.
-- Client-side only — server-authoritative bans cannot be prevented.
-- No guarantee against detection. Provided as-is.
+- Server-authoritative kicks, bans and disconnects cannot be prevented from the client.
+- `AcNeutralize` is heuristic and marker-based; renamed or custom builds may score below threshold.
+- `GcSpoof` sets its baseline at install; install after the game settles for a stabler baseline.
+- `TextBoxShield` only covers the hidden container.
+- `IndexShield` hooks every property read — keep `IndexSpoofs` small.
+- `AcClearLogs` is destructive and off by default.
+- No guarantee of undetectability. Provided as-is.
 
 ---
 
 ## Changelog
 
+### 1.2.0
+- Fixed the vararg compile error across all hooks.
+- Fixed double-call in the `collectgarbage` wrapper.
+- Fixed `debug.info` argument truncation.
+- `getgc` filter now respects `checkcaller`.
+- `AcNeutralize`: marker scoring, rescan loop, dedupe, opt-in log clearing, `newcclosure` wrapping.
+- Preload path forwards all arguments intact.
+- Added `Aegis.Rescan()`.
+- `Unload` clears all registries.
+
 ### 1.1.0
-- Added `AntiKick` inside the shared namecall dispatcher, with a flag to defer to Vanta.
+- Added local-player kick suppression to the shared dispatcher.
 
 ### 1.0.1
-- Removed all library `print` / `warn` output and the `Verbose` option. Aegis is fully silent.
+- Removed all library `print` / `warn` output.
 
 ### 1.0.0
-- Initial release. Consolidated GC spoof, Stats spoof, preload shield, textbox shield, proxy shield, hook shield, GC filter, output shield, log shield, remote shield, FPS-report shield, AC neutralize, index spoof.
-- Fixed missing return in the Stats `hookfunction` branch.
-- Fixed `ReportPhysicsFPS` argument comparison and removed the thread-hanging `wait(math.huge)`.
-- Per-tag memory baseline cache.
-- Single chained dispatcher, full restore on unload.
+- Initial release.
 
 ---
 
 ## License
 
-MIT. Replace this section if you distribute under different terms.
+MIT.
 
 ---
 
 ## Disclaimer
 
-Provided for authorized testing and private environments. You are responsible for how you use it. Do not use it to violate platform rules, experience rules, or moderation systems. Unauthorized use may result in account enforcement.
+For authorized testing and private environments only. You are responsible for how you use it. Unauthorized use may violate platform or experience rules and result in account enforcement.
