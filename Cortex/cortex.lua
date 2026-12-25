@@ -1,27 +1,20 @@
--- Cortex | ESP library
+-- Cortex | ESP library + settings/preview GUI
 -- Create(name, options) -> Add/Update/SetOptions -> Refresh -> Destroy
 
-local Library = { Version = "BETA - 1.1.0" }
+local Library = { Version = "2.0.0" }
 
 local genv = (getgenv and getgenv()) or shared
 if genv.Cortex and genv.Cortex.DestroyAll then pcall(genv.Cortex.DestroyAll, genv.Cortex) end
 
 --============================ ENV ============================--
 
-local function missing(t, f, fallback)
-    if type(f) == t then return f end
-    return fallback
-end
-
+local function missing(t, f, fallback) if type(f) == t then return f end return fallback end
 local cloneref = missing("function", cloneref, function(...) return ... end)
 
 local Services = setmetatable({}, {
     __index = function(self, name)
         local ok, cache = pcall(function() return cloneref(game:GetService(name)) end)
-        if ok then
-            rawset(self, name, cache)
-            return cache
-        end
+        if ok then rawset(self, name, cache); return cache end
         error("Invalid Service: " .. tostring(name))
     end
 })
@@ -29,17 +22,19 @@ local Services = setmetatable({}, {
 local Players     = Services.Players
 local RunService  = Services.RunService
 local CoreGui     = Services.CoreGui
-local LocalPlayer = Players.LocalPlayer
+local UIS         = Services.UserInputService
+local Tween       = Services.TweenService
 local Workspace   = Services.Workspace
+local LocalPlayer = Players.LocalPlayer
 
-local DrawingAPI  = missing("table", Drawing, nil)
-local canDraw     = DrawingAPI ~= nil and type(DrawingAPI.new) == "function"
+local DrawingAPI = missing("table", Drawing, nil)
+local canDraw    = DrawingAPI ~= nil and type(DrawingAPI.new) == "function"
+local isTouch    = UIS.TouchEnabled and not UIS.KeyboardEnabled
 
 local HiddenContainer = (function()
     if gethui then local ok, r = pcall(gethui); if ok and r then return r end end
     return CoreGui
 end)()
-
 local function protectGui(gui)
     if protectgui then pcall(protectgui, gui)
     elseif syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
@@ -48,612 +43,336 @@ end
 --============================ DEFAULTS ========================--
 
 local DEFAULTS = {
-    Enabled = true,
-    Players = false,
-    IncludeLocalPlayer = false,
-
-    Color = Color3.fromRGB(170, 110, 255),
-    BoxType = "Corners",
-    BoxThickness = 1.5,
-    BoxTransparency = 1,
-
-    Tracer = false,
-    TracerOrigin = "Bottom",
-    TracerThickness = 1.25,
-    TracerTransparency = 1,
-
-    Highlight = false,
-    FillColor = nil,
-    OutlineColor = nil,
-    FillTransparency = 0.82,
-    OutlineTransparency = 0,
+    Enabled = true, Players = false, IncludeLocalPlayer = false,
+    Color = Color3.fromRGB(178, 148, 255),
+    Rainbow = false, TeamColor = false,
+    BoxType = "Corners", BoxThickness = 1.5, BoxTransparency = 1,
+    Tracer = false, TracerOrigin = "Bottom", TracerThickness = 1.25, TracerTransparency = 1,
+    Highlight = false, FillColor = nil, OutlineColor = nil, FillTransparency = 0.82, OutlineTransparency = 0,
     DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
-
-    Title = true,
-    TitleMode = "Drawing",
-    TitleProperty = "DisplayName",
-    TitleText = nil,
-    TitlePrefix = "",
-    TitleSuffix = "",
-    TitleColor = Color3.fromRGB(232, 232, 238),
-    TitleSize = 13,
-    TitleOffset = 5,
-    TitleOutline = true,
-    TitleRichText = true,
+    HealthBar = false, HealthBarThickness = 2,
+    Title = true, TitleMode = "Drawing", TitleProperty = "DisplayName", TitleText = nil,
+    TitlePrefix = "", TitleSuffix = "", TitleColor = Color3.fromRGB(232, 232, 238),
+    TitleSize = 13, TitleOffset = 5, TitleOutline = true, TitleRichText = true,
     BillboardOffset = Vector3.new(0, 2.9, 0),
+    ShowDistance = false, DistanceUnit = "studs", MaxDistance = math.huge,
+    Skeleton = false, SkeletonThickness = 1.25, SkeletonTransparency = 1,
+}
 
-    ShowDistance = false,
-    DistanceUnit = "studs",
-    MaxDistance = math.huge,
-
-    Skeleton = false,
-    SkeletonThickness = 1.25,
-    SkeletonTransparency = 1
+local GUI_DEFAULTS = {
+    ShowGui = true, GuiToggleKey = Enum.KeyCode.Insert, GuiAccent = Color3.fromRGB(178, 148, 255),
+    GuiScale = 1, GuiAutoScale = true, GuiMobileButton = true,
 }
 
 --============================ CONSTANTS =======================--
 
-local BOX_3D_EDGES = {
-    {1, 2}, {2, 3}, {3, 4}, {4, 1},
-    {5, 6}, {6, 7}, {7, 8}, {8, 5},
-    {1, 5}, {2, 6}, {3, 7}, {4, 8}
-}
-
+local BOX_3D_EDGES = { {1,2},{2,3},{3,4},{4,1},{5,6},{6,7},{7,8},{8,5},{1,5},{2,6},{3,7},{4,8} }
 local SKELETON_R15 = {
-    {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
-    {"UpperTorso", "LeftUpperArm"}, {"LeftUpperArm", "LeftLowerArm"}, {"LeftLowerArm", "LeftHand"},
-    {"UpperTorso", "RightUpperArm"}, {"RightUpperArm", "RightLowerArm"}, {"RightLowerArm", "RightHand"},
-    {"LowerTorso", "LeftUpperLeg"}, {"LeftUpperLeg", "LeftLowerLeg"}, {"LeftLowerLeg", "LeftFoot"},
-    {"LowerTorso", "RightUpperLeg"}, {"RightUpperLeg", "RightLowerLeg"}, {"RightLowerLeg", "RightFoot"}
+    {"Head","UpperTorso"},{"UpperTorso","LowerTorso"},
+    {"UpperTorso","LeftUpperArm"},{"LeftUpperArm","LeftLowerArm"},{"LeftLowerArm","LeftHand"},
+    {"UpperTorso","RightUpperArm"},{"RightUpperArm","RightLowerArm"},{"RightLowerArm","RightHand"},
+    {"LowerTorso","LeftUpperLeg"},{"LeftUpperLeg","LeftLowerLeg"},{"LeftLowerLeg","LeftFoot"},
+    {"LowerTorso","RightUpperLeg"},{"RightUpperLeg","RightLowerLeg"},{"RightLowerLeg","RightFoot"}
 }
-
-local SKELETON_R6 = {
-    {"Head", "Torso"}, {"Torso", "Left Arm"}, {"Torso", "Right Arm"},
-    {"Torso", "Left Leg"}, {"Torso", "Right Leg"}
-}
-
+local SKELETON_R6 = { {"Head","Torso"},{"Torso","Left Arm"},{"Torso","Right Arm"},{"Torso","Left Leg"},{"Torso","Right Leg"} }
 local EMPTY = {}
 
 --============================ UTIL ============================--
 
-local function copyTable(source)
-    local result = {}
-    for key, value in pairs(source) do result[key] = value end
-    return result
-end
-
-local function mergeTable(base, update)
-    local result = copyTable(base)
-    if update then
-        for key, value in pairs(update) do result[key] = value end
-    end
-    return result
-end
-
-local function safeSet(object, property, value)
-    if not object then return end
-    pcall(function() object[property] = value end)
-end
+local function copyTable(s) local r = {} for k, v in pairs(s) do r[k] = v end return r end
+local function mergeTable(b, u) local r = copyTable(b) if u then for k, v in pairs(u) do r[k] = v end end return r end
+local function safeSet(o, p, v) if o then pcall(function() o[p] = v end) end end
 
 --============================ DRAWING =========================--
 
 local function newDrawing(kind)
     if not canDraw then return nil end
-    local ok, object = pcall(DrawingAPI.new, kind)
-    if ok then return object end
-    return nil
+    local ok, o = pcall(DrawingAPI.new, kind)
+    return ok and o or nil
 end
-
-local function hideDrawing(object)
-    if object then object.Visible = false end
-end
-
-local function removeDrawing(object)
-    if object then pcall(function() object:Remove() end) end
-end
-
-local function makeLines(count)
-    local lines = table.create(count)
-    for index = 1, count do
-        local line = newDrawing("Line")
-        if line then
-            line.Visible = false
-            line.Thickness = 1
-            line.Transparency = 1
-        end
-        lines[index] = line
+local function hideDrawing(o) if o then o.Visible = false end end
+local function removeDrawing(o) if o then pcall(function() o:Remove() end) end end
+local function makeLines(n)
+    local l = table.create(n)
+    for i = 1, n do
+        local o = newDrawing("Line")
+        if o then o.Visible = false; o.Thickness = 1; o.Transparency = 1 end
+        l[i] = o
     end
-    return lines
+    return l
 end
-
-local function hideLines(lines)
-    if not lines then return end
-    for index = 1, #lines do
-        local line = lines[index]
-        if line then line.Visible = false end
-    end
-end
-
-local function removeLines(lines)
-    if not lines then return end
-    for index = 1, #lines do removeDrawing(lines[index]) end
-end
-
-local function drawLine(line, from, to, color, thickness, transparency)
-    if not line or not from or not to then return end
-    line.From = from
-    line.To = to
-    line.Color = color
-    line.Thickness = thickness
-    line.Transparency = transparency
-    line.Visible = true
+local function hideLines(l) if l then for i = 1, #l do if l[i] then l[i].Visible = false end end end end
+local function removeLines(l) if l then for i = 1, #l do removeDrawing(l[i]) end end end
+local function drawLine(line, a, b, c, t, tr)
+    if not line or not a or not b then return end
+    line.From = a; line.To = b; line.Color = c; line.Thickness = t; line.Transparency = tr; line.Visible = true
 end
 
 --============================ GEOMETRY ========================--
 
 local function collectParts(target)
     local parts = {}
-    if target:IsA("BasePart") then
-        parts[1] = target
-        return parts
-    end
-    for _, descendant in ipairs(target:GetDescendants()) do
-        if descendant:IsA("BasePart") then
-            parts[#parts + 1] = descendant
-        end
-    end
+    if target:IsA("BasePart") then parts[1] = target; return parts end
+    for _, d in ipairs(target:GetDescendants()) do if d:IsA("BasePart") then parts[#parts + 1] = d end end
     return parts
 end
-
 local function buildPartMap(target, parts)
     local map = {}
     if target:IsA("BasePart") then map[target.Name] = target end
-    for _, part in ipairs(parts) do
-        if part.Parent then map[part.Name] = map[part.Name] or part end
-    end
+    for _, p in ipairs(parts) do if p.Parent then map[p.Name] = map[p.Name] or p end end
     return map
 end
-
 local function getRoot(target, parts)
     if target:IsA("BasePart") then return target end
     if target:IsA("Model") then
         if target.PrimaryPart then return target.PrimaryPart end
-        local root = target:FindFirstChild("HumanoidRootPart") or target:FindFirstChildWhichIsA("BasePart", true)
-        if root and root:IsA("BasePart") then return root end
+        local r = target:FindFirstChild("HumanoidRootPart") or target:FindFirstChildWhichIsA("BasePart", true)
+        if r and r:IsA("BasePart") then return r end
     end
-    for _, part in ipairs(parts) do
-        if part.Parent then return part end
-    end
+    for _, p in ipairs(parts) do if p.Parent then return p end end
     return nil
 end
-
 local function getBounds(target, parts)
-    if target:IsA("BasePart") then
-        return target.CFrame, target.Size
-    end
+    if target:IsA("BasePart") then return target.CFrame, target.Size end
     if target:IsA("Model") then
-        local ok, frame, size = pcall(function() return target:GetBoundingBox() end)
-        if ok then return frame, size end
+        local ok, f, s = pcall(function() return target:GetBoundingBox() end)
+        if ok then return f, s end
     end
-
-    local minX, minY, minZ = math.huge, math.huge, math.huge
-    local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+    local mnX, mnY, mnZ, mxX, mxY, mxZ = math.huge, math.huge, math.huge, -math.huge, -math.huge, -math.huge
     local found = false
-
-    for _, part in ipairs(parts) do
-        if part.Parent then
-            local half = part.Size * 0.5
-            local cf = part.CFrame
-            for x = -1, 1, 2 do
-                for y = -1, 1, 2 do
-                    for z = -1, 1, 2 do
-                        local point = cf:PointToWorldSpace(Vector3.new(half.X * x, half.Y * y, half.Z * z))
-                        minX = math.min(minX, point.X); minY = math.min(minY, point.Y); minZ = math.min(minZ, point.Z)
-                        maxX = math.max(maxX, point.X); maxY = math.max(maxY, point.Y); maxZ = math.max(maxZ, point.Z)
-                        found = true
-                    end
-                end
-            end
+    for _, p in ipairs(parts) do
+        if p.Parent then
+            local h, cf = p.Size * 0.5, p.CFrame
+            for x = -1, 1, 2 do for y = -1, 1, 2 do for z = -1, 1, 2 do
+                local pt = cf:PointToWorldSpace(Vector3.new(h.X * x, h.Y * y, h.Z * z))
+                mnX = math.min(mnX, pt.X); mnY = math.min(mnY, pt.Y); mnZ = math.min(mnZ, pt.Z)
+                mxX = math.max(mxX, pt.X); mxY = math.max(mxY, pt.Y); mxZ = math.max(mxZ, pt.Z)
+                found = true
+            end end end
         end
     end
-
     if not found then return nil end
-    local size = Vector3.new(math.max(maxX - minX, 0.05), math.max(maxY - minY, 0.05), math.max(maxZ - minZ, 0.05))
-    return CFrame.new(Vector3.new((minX + maxX) * 0.5, (minY + maxY) * 0.5, (minZ + maxZ) * 0.5)), size
+    local size = Vector3.new(math.max(mxX - mnX, 0.05), math.max(mxY - mnY, 0.05), math.max(mxZ - mnZ, 0.05))
+    return CFrame.new(Vector3.new((mnX + mxX) * .5, (mnY + mxY) * .5, (mnZ + mxZ) * .5)), size
 end
-
-local function getWorldCorners(frame, size, out)
-    local half = size * 0.5
-    local hx, hy, hz = half.X, half.Y, half.Z
-    out[1] = frame:PointToWorldSpace(Vector3.new(-hx, -hy, -hz))
-    out[2] = frame:PointToWorldSpace(Vector3.new( hx, -hy, -hz))
-    out[3] = frame:PointToWorldSpace(Vector3.new( hx,  hy, -hz))
-    out[4] = frame:PointToWorldSpace(Vector3.new(-hx,  hy, -hz))
-    out[5] = frame:PointToWorldSpace(Vector3.new(-hx, -hy,  hz))
-    out[6] = frame:PointToWorldSpace(Vector3.new( hx, -hy,  hz))
-    out[7] = frame:PointToWorldSpace(Vector3.new( hx,  hy,  hz))
-    out[8] = frame:PointToWorldSpace(Vector3.new(-hx,  hy,  hz))
+local function getWorldCorners(f, s, out)
+    local h = s * 0.5; local hx, hy, hz = h.X, h.Y, h.Z
+    out[1] = f:PointToWorldSpace(Vector3.new(-hx, -hy, -hz)); out[2] = f:PointToWorldSpace(Vector3.new(hx, -hy, -hz))
+    out[3] = f:PointToWorldSpace(Vector3.new(hx, hy, -hz));  out[4] = f:PointToWorldSpace(Vector3.new(-hx, hy, -hz))
+    out[5] = f:PointToWorldSpace(Vector3.new(-hx, -hy, hz)); out[6] = f:PointToWorldSpace(Vector3.new(hx, -hy, hz))
+    out[7] = f:PointToWorldSpace(Vector3.new(hx, hy, hz));   out[8] = f:PointToWorldSpace(Vector3.new(-hx, hy, hz))
     return out
 end
-
-local function projectCorners(camera, corners, out)
-    local minX, minY = math.huge, math.huge
-    local maxX, maxY = -math.huge, -math.huge
-    for index = 1, 8 do
-        local point = camera:WorldToViewportPoint(corners[index])
-        if point.Z <= 0 then return nil end
-        out[index] = Vector2.new(point.X, point.Y)
-        minX = math.min(minX, point.X); minY = math.min(minY, point.Y)
-        maxX = math.max(maxX, point.X); maxY = math.max(maxY, point.Y)
+local function projectCorners(cam, corners, out)
+    local mnX, mnY, mxX, mxY = math.huge, math.huge, -math.huge, -math.huge
+    for i = 1, 8 do
+        local p = cam:WorldToViewportPoint(corners[i])
+        if p.Z <= 0 then return nil end
+        out[i] = Vector2.new(p.X, p.Y)
+        mnX = math.min(mnX, p.X); mnY = math.min(mnY, p.Y); mxX = math.max(mxX, p.X); mxY = math.max(mxY, p.Y)
     end
-    if maxX - minX < 1 or maxY - minY < 1 then return nil end
-    return out, minX, minY, maxX, maxY
+    if mxX - mnX < 1 or mxY - mnY < 1 then return nil end
+    return out, mnX, mnY, mxX, mxY
 end
-
-local function getDistance(targetPosition, origin)
-    return (origin - targetPosition).Magnitude
-end
-
-local function getFrameOrigin(camera)
-    local character = LocalPlayer and LocalPlayer.Character
-    local localRoot = character and (character:FindFirstChild("HumanoidRootPart") or character:FindFirstChildWhichIsA("BasePart"))
-    if localRoot then return localRoot.Position end
-    return camera and camera.CFrame.Position or Vector3.zero
+local function getFrameOrigin(cam)
+    local ch = LocalPlayer and LocalPlayer.Character
+    local r = ch and (ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChildWhichIsA("BasePart"))
+    if r then return r.Position end
+    return cam and cam.CFrame.Position or Vector3.zero
 end
 
 --============================ TITLE / HIGHLIGHT ===============--
 
-local function getPlayerForCharacter(character)
-    return Players:GetPlayerFromCharacter(character)
+local function makeTitleText(target, o)
+    if o.TitleText ~= nil then return tostring(o.TitleText) end
+    local res = target.Name
+    local pl = Players:GetPlayerFromCharacter(target)
+    if pl and o.TitleProperty == "DisplayName" then res = pl.DisplayName
+    elseif pl and o.TitleProperty == "Name" then res = pl.Name end
+    return tostring(o.TitlePrefix or "") .. res .. tostring(o.TitleSuffix or "")
 end
-
-local function makeTitleText(target, options)
-    if options.TitleText ~= nil then return tostring(options.TitleText) end
-    local result = target.Name
-    local player = getPlayerForCharacter(target)
-    if player and options.TitleProperty == "DisplayName" then
-        result = player.DisplayName
-    elseif player and options.TitleProperty == "Name" then
-        result = player.Name
-    end
-    return tostring(options.TitlePrefix or "") .. result .. tostring(options.TitleSuffix or "")
-end
-
-local function createHighlight(adornee, options)
-    local ok, highlight = pcall(function()
-        local object = Instance.new("Highlight")
-        object.Name = "Cortex_ESPHighlight"
-        object.Adornee = adornee
-        object.DepthMode = options.DepthMode or Enum.HighlightDepthMode.AlwaysOnTop
-        object.FillColor = options.FillColor or options.Color
-        object.OutlineColor = options.OutlineColor or options.Color
-        object.FillTransparency = options.FillTransparency
-        object.OutlineTransparency = options.OutlineTransparency
-        object.Parent = HiddenContainer
-        return object
+local function createHighlight(adornee, o)
+    local ok, h = pcall(function()
+        local x = Instance.new("Highlight")
+        x.Name = "Cortex_ESPHighlight"; x.Adornee = adornee
+        x.DepthMode = o.DepthMode or Enum.HighlightDepthMode.AlwaysOnTop
+        x.FillColor = o.FillColor or o.Color; x.OutlineColor = o.OutlineColor or o.Color
+        x.FillTransparency = o.FillTransparency; x.OutlineTransparency = o.OutlineTransparency
+        x.Parent = HiddenContainer
+        return x
     end)
-    if ok then protectGui(highlight); return highlight end
+    if ok then protectGui(h); return h end
     return nil
 end
-
-local function createBillboard(state, options)
+local function createBillboard(state, o)
     if state.Billboard and state.Billboard.Parent then return state.Billboard end
     state.Billboard = nil
-
     local root = getRoot(state.Target, state.Parts)
     if not root then return nil end
-
-    local ok, billboard = pcall(function()
-        local gui = Instance.new("BillboardGui")
-        gui.Name = "Cortex_ESPTitle"
-        gui.Adornee = root
-        gui.AlwaysOnTop = true
-        gui.ResetOnSpawn = false
-        gui.Active = false
-        gui.ClipsDescendants = false
-        gui.LightInfluence = 0
-        gui.Size = UDim2.fromOffset(240, 24)
-        gui.MaxDistance = math.huge
-
-        local background = Instance.new("Frame")
-        background.Name = "BG"
-        background.AnchorPoint = Vector2.new(0.5, 0.5)
-        background.Position = UDim2.fromScale(0.5, 0.5)
-        background.Size = UDim2.fromOffset(0, 0)
-        background.AutomaticSize = Enum.AutomaticSize.XY
-        background.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
-        background.BackgroundTransparency = 0.22
-        background.BorderSizePixel = 0
-        background.Parent = gui
-
-        local padding = Instance.new("UIPadding")
-        padding.PaddingLeft = UDim.new(0, 7)
-        padding.PaddingRight = UDim.new(0, 7)
-        padding.PaddingTop = UDim.new(0, 2)
-        padding.PaddingBottom = UDim.new(0, 2)
-        padding.Parent = background
-
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 4)
-        corner.Parent = background
-
-        local stroke = Instance.new("UIStroke")
-        stroke.Name = "Stroke"
-        stroke.Thickness = 1
-        stroke.Transparency = 0.35
-        stroke.Color = options.Color
-        stroke.Parent = background
-
-        local label = Instance.new("TextLabel")
-        label.Name = "Tag"
-        label.BackgroundTransparency = 1
-        label.Size = UDim2.fromOffset(0, 13)
-        label.AutomaticSize = Enum.AutomaticSize.X
-        label.Font = Enum.Font.Code
-        label.TextSize = options.TitleSize
-        label.RichText = options.TitleRichText ~= false
-        label.TextColor3 = options.TitleColor
-        label.TextStrokeTransparency = options.TitleOutline and 0 or 1
-        label.TextStrokeColor3 = Color3.new(0, 0, 0)
-        label.TextXAlignment = Enum.TextXAlignment.Center
-        label.TextYAlignment = Enum.TextYAlignment.Center
-        label.Parent = background
-
-        gui.Parent = HiddenContainer
-        return gui
+    local ok, gui = pcall(function()
+        local g = Instance.new("BillboardGui")
+        g.Name = "Cortex_ESPTitle"; g.Adornee = root; g.AlwaysOnTop = true; g.ResetOnSpawn = false
+        g.Active = false; g.ClipsDescendants = false; g.LightInfluence = 0
+        g.Size = UDim2.fromOffset(240, 24); g.MaxDistance = math.huge
+        local bg = Instance.new("Frame")
+        bg.Name = "BG"; bg.AnchorPoint = Vector2.new(.5, .5); bg.Position = UDim2.fromScale(.5, .5)
+        bg.Size = UDim2.fromOffset(0, 0); bg.AutomaticSize = Enum.AutomaticSize.XY
+        bg.BackgroundColor3 = Color3.fromRGB(16, 14, 22); bg.BackgroundTransparency = 0.22; bg.BorderSizePixel = 0; bg.Parent = g
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0, 7); pad.PaddingRight = UDim.new(0, 7); pad.PaddingTop = UDim.new(0, 2); pad.PaddingBottom = UDim.new(0, 2); pad.Parent = bg
+        Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 6)
+        local st = Instance.new("UIStroke"); st.Name = "Stroke"; st.Thickness = 1; st.Transparency = 0.35; st.Color = o.Color; st.Parent = bg
+        local lb = Instance.new("TextLabel")
+        lb.Name = "Tag"; lb.BackgroundTransparency = 1; lb.Size = UDim2.fromOffset(0, 13); lb.AutomaticSize = Enum.AutomaticSize.X
+        lb.Font = Enum.Font.GothamMedium; lb.TextSize = o.TitleSize; lb.RichText = o.TitleRichText ~= false
+        lb.TextColor3 = o.TitleColor; lb.TextStrokeTransparency = o.TitleOutline and 0 or 1; lb.TextStrokeColor3 = Color3.new(0, 0, 0)
+        lb.TextXAlignment = Enum.TextXAlignment.Center; lb.TextYAlignment = Enum.TextYAlignment.Center; lb.Parent = bg
+        g.Parent = HiddenContainer
+        return g
     end)
-
-    if ok then
-        protectGui(billboard)
-        state.Billboard = billboard
-        return billboard
-    end
+    if ok then protectGui(gui); state.Billboard = gui; return gui end
     return nil
 end
-
 local function destroyHighlight(state)
-    if state.Highlights then
-        for _, highlight in ipairs(state.Highlights) do
-            pcall(function() highlight:Destroy() end)
-        end
-    end
+    if state.Highlights then for _, h in ipairs(state.Highlights) do pcall(function() h:Destroy() end) end end
     state.Highlights = nil
 end
-
-local function ensureHighlights(state, options)
-    if not options.Highlight then
-        destroyHighlight(state)
-        return
-    end
+local function ensureHighlights(state, o)
+    if not o.Highlight then destroyHighlight(state); return end
     if state.Highlights then return end
-
     state.Highlights = {}
     local targets = {}
-    if state.Target:IsA("Model") or state.Target:IsA("BasePart") then
-        targets[1] = state.Target
-    else
-        for _, part in ipairs(state.Parts) do
-            if part.Parent then targets[#targets + 1] = part end
-        end
-    end
-    for _, adornee in ipairs(targets) do
-        local highlight = createHighlight(adornee, options)
-        if highlight then state.Highlights[#state.Highlights + 1] = highlight end
+    if state.Target:IsA("Model") or state.Target:IsA("BasePart") then targets[1] = state.Target
+    else for _, p in ipairs(state.Parts) do if p.Parent then targets[#targets + 1] = p end end end
+    for _, a in ipairs(targets) do
+        local h = createHighlight(a, o)
+        if h then state.Highlights[#state.Highlights + 1] = h end
     end
 end
-
-local function updateHighlights(state, options)
-    ensureHighlights(state, options)
-    for _, highlight in ipairs(state.Highlights or EMPTY) do
-        highlight.Enabled = true
-        highlight.FillColor = options.FillColor or options.Color
-        highlight.OutlineColor = options.OutlineColor or options.Color
-        highlight.FillTransparency = options.FillTransparency
-        highlight.OutlineTransparency = options.OutlineTransparency
-        highlight.DepthMode = options.DepthMode
+local function updateHighlights(state, o)
+    ensureHighlights(state, o)
+    for _, h in ipairs(state.Highlights or EMPTY) do
+        h.Enabled = true; h.FillColor = o.FillColor or o.Color; h.OutlineColor = o.OutlineColor or o.Color
+        h.FillTransparency = o.FillTransparency; h.OutlineTransparency = o.OutlineTransparency; h.DepthMode = o.DepthMode
     end
 end
 
 --============================ STATE RENDER ====================--
 
-local function getSkeletonEdges(state)
-    if state.PartMap.UpperTorso then return SKELETON_R15 end
-    return SKELETON_R6
-end
-
+local function getSkeletonEdges(state) return state.PartMap.UpperTorso and SKELETON_R15 or SKELETON_R6 end
 local function hideState(state)
-    hideLines(state.Box2DLines)
-    hideLines(state.CornerLines)
-    hideLines(state.Box3DLines)
-    hideLines(state.SkeletonLines)
-    hideDrawing(state.TracerLine)
-    hideDrawing(state.TitleDrawing)
-    for _, highlight in ipairs(state.Highlights or EMPTY) do
-        highlight.Enabled = false
-    end
+    hideLines(state.Box2DLines); hideLines(state.CornerLines); hideLines(state.Box3DLines)
+    hideLines(state.SkeletonLines); hideLines(state.HealthLines)
+    hideDrawing(state.TracerLine); hideDrawing(state.TitleDrawing)
+    for _, h in ipairs(state.Highlights or EMPTY) do h.Enabled = false end
     if state.Billboard then safeSet(state.Billboard, "Enabled", false) end
 end
-
-local function ensureLines(state, key, count)
-    if state[key] then return state[key] end
-    state[key] = makeLines(count)
-    return state[key]
-end
-
+local function ensureLines(state, key, n) if state[key] then return state[key] end state[key] = makeLines(n) return state[key] end
 local function ensureDrawingText(state)
     if state.TitleDrawing then return state.TitleDrawing end
-    local text = newDrawing("Text")
-    if text then
-        text.Visible = false
-        text.Center = true
-        text.Outline = true
-        text.Size = 13
-        text.Font = 2
-    end
-    state.TitleDrawing = text
-    return text
+    local t = newDrawing("Text")
+    if t then t.Visible = false; t.Center = true; t.Outline = true; t.Size = 13; t.Font = 2 end
+    state.TitleDrawing = t
+    return t
 end
-
-local function updateBox(state, options, projected, minX, minY, maxX, maxY)
-    hideLines(state.Box2DLines)
-    hideLines(state.CornerLines)
-    hideLines(state.Box3DLines)
-
-    local boxType = string.lower(tostring(options.BoxType or "None"))
-    local color = options.Color
-    local thickness = options.BoxThickness
-    local transparency = options.BoxTransparency
-
-    if boxType == "2d" then
-        local lines = ensureLines(state, "Box2DLines", 4)
-        local a = Vector2.new(minX, minY)
-        local b = Vector2.new(maxX, minY)
-        local c = Vector2.new(maxX, maxY)
-        local d = Vector2.new(minX, maxY)
-        drawLine(lines[1], a, b, color, thickness, transparency)
-        drawLine(lines[2], b, c, color, thickness, transparency)
-        drawLine(lines[3], c, d, color, thickness, transparency)
-        drawLine(lines[4], d, a, color, thickness, transparency)
-    elseif boxType == "corners" or boxType == "corner" then
-        local lines = ensureLines(state, "CornerLines", 8)
-        local horizontal = (maxX - minX) * 0.27
-        local vertical = (maxY - minY) * 0.27
-        drawLine(lines[1], Vector2.new(minX, minY), Vector2.new(minX + horizontal, minY), color, thickness, transparency)
-        drawLine(lines[2], Vector2.new(minX, minY), Vector2.new(minX, minY + vertical), color, thickness, transparency)
-        drawLine(lines[3], Vector2.new(maxX - horizontal, minY), Vector2.new(maxX, minY), color, thickness, transparency)
-        drawLine(lines[4], Vector2.new(maxX, minY), Vector2.new(maxX, minY + vertical), color, thickness, transparency)
-        drawLine(lines[5], Vector2.new(minX, maxY - vertical), Vector2.new(minX, maxY), color, thickness, transparency)
-        drawLine(lines[6], Vector2.new(minX, maxY), Vector2.new(minX + horizontal, maxY), color, thickness, transparency)
-        drawLine(lines[7], Vector2.new(maxX, maxY - vertical), Vector2.new(maxX, maxY), color, thickness, transparency)
-        drawLine(lines[8], Vector2.new(maxX - horizontal, maxY), Vector2.new(maxX, maxY), color, thickness, transparency)
-    elseif boxType == "3d" then
-        local lines = ensureLines(state, "Box3DLines", 12)
-        for index, edge in ipairs(BOX_3D_EDGES) do
-            drawLine(lines[index], projected[edge[1]], projected[edge[2]], color, thickness, transparency)
-        end
+local function updateBox(state, o, proj, mnX, mnY, mxX, mxY)
+    hideLines(state.Box2DLines); hideLines(state.CornerLines); hideLines(state.Box3DLines)
+    local bt = string.lower(tostring(o.BoxType or "None"))
+    local c, t, tr = o.Color, o.BoxThickness, o.BoxTransparency
+    if bt == "2d" then
+        local l = ensureLines(state, "Box2DLines", 4)
+        local a, b, cc, d = Vector2.new(mnX, mnY), Vector2.new(mxX, mnY), Vector2.new(mxX, mxY), Vector2.new(mnX, mxY)
+        drawLine(l[1], a, b, c, t, tr); drawLine(l[2], b, cc, c, t, tr); drawLine(l[3], cc, d, c, t, tr); drawLine(l[4], d, a, c, t, tr)
+    elseif bt == "corners" or bt == "corner" then
+        local l = ensureLines(state, "CornerLines", 8)
+        local hz, vt = (mxX - mnX) * 0.27, (mxY - mnY) * 0.27
+        drawLine(l[1], Vector2.new(mnX, mnY), Vector2.new(mnX + hz, mnY), c, t, tr)
+        drawLine(l[2], Vector2.new(mnX, mnY), Vector2.new(mnX, mnY + vt), c, t, tr)
+        drawLine(l[3], Vector2.new(mxX - hz, mnY), Vector2.new(mxX, mnY), c, t, tr)
+        drawLine(l[4], Vector2.new(mxX, mnY), Vector2.new(mxX, mnY + vt), c, t, tr)
+        drawLine(l[5], Vector2.new(mnX, mxY - vt), Vector2.new(mnX, mxY), c, t, tr)
+        drawLine(l[6], Vector2.new(mnX, mxY), Vector2.new(mnX + hz, mxY), c, t, tr)
+        drawLine(l[7], Vector2.new(mxX, mxY - vt), Vector2.new(mxX, mxY), c, t, tr)
+        drawLine(l[8], Vector2.new(mxX - hz, mxY), Vector2.new(mxX, mxY), c, t, tr)
+    elseif bt == "3d" then
+        local l = ensureLines(state, "Box3DLines", 12)
+        for i, e in ipairs(BOX_3D_EDGES) do drawLine(l[i], proj[e[1]], proj[e[2]], c, t, tr) end
     end
 end
-
-local function updateTracer(state, options, camera, centerX, centerY)
-    if not options.Tracer then
-        hideDrawing(state.TracerLine)
-        return
-    end
+local function updateHealth(state, o, mnX, mnY, mxY)
+    if not o.HealthBar then hideLines(state.HealthLines); return end
+    local hum = state.Target:FindFirstChildOfClass("Humanoid")
+    if not hum then hideLines(state.HealthLines); return end
+    local l = ensureLines(state, "HealthLines", 2)
+    local frac = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+    local x = mnX - 5
+    local top, bot = Vector2.new(x, mnY), Vector2.new(x, mxY)
+    drawLine(l[1], top, bot, Color3.fromRGB(20, 20, 24), o.HealthBarThickness + 1, 1)
+    local fillTop = Vector2.new(x, mxY - (mxY - mnY) * frac)
+    drawLine(l[2], fillTop, bot, Color3.fromRGB(120, 255, 140), o.HealthBarThickness, 1)
+end
+local function updateTracer(state, o, cam, cx, cy)
+    if not o.Tracer then hideDrawing(state.TracerLine); return end
     if not state.TracerLine then state.TracerLine = newDrawing("Line") end
     if not state.TracerLine then return end
-
-    local viewport = camera.ViewportSize
-    local origin = options.TracerOrigin
-    local from
-    if origin == "Top" then
-        from = Vector2.new(viewport.X * 0.5, 0)
-    elseif origin == "Center" then
-        from = Vector2.new(viewport.X * 0.5, viewport.Y * 0.5)
-    else
-        from = Vector2.new(viewport.X * 0.5, viewport.Y)
-    end
-    drawLine(state.TracerLine, from, Vector2.new(centerX, centerY), options.Color, options.TracerThickness, options.TracerTransparency)
+    local vp = cam.ViewportSize
+    local from = o.TracerOrigin == "Top" and Vector2.new(vp.X * .5, 0)
+        or o.TracerOrigin == "Center" and Vector2.new(vp.X * .5, vp.Y * .5)
+        or Vector2.new(vp.X * .5, vp.Y)
+    drawLine(state.TracerLine, from, Vector2.new(cx, cy), o.Color, o.TracerThickness, o.TracerTransparency)
 end
-
-local function updateSkeleton(state, options, camera)
-    if not options.Skeleton then
-        hideLines(state.SkeletonLines)
-        return
-    end
-
+local function updateSkeleton(state, o, cam)
+    if not o.Skeleton then hideLines(state.SkeletonLines); return end
     local edges = getSkeletonEdges(state)
-    local lines = ensureLines(state, "SkeletonLines", #SKELETON_R15)
-
-    for index, edge in ipairs(edges) do
-        local partA = state.PartMap[edge[1]]
-        local partB = state.PartMap[edge[2]]
-        if partA and partB and partA.Parent and partB.Parent then
-            local pointA = camera:WorldToViewportPoint(partA.Position)
-            local pointB = camera:WorldToViewportPoint(partB.Position)
-            if pointA.Z > 0 and pointB.Z > 0 then
-                drawLine(lines[index], Vector2.new(pointA.X, pointA.Y), Vector2.new(pointB.X, pointB.Y), options.Color, options.SkeletonThickness, options.SkeletonTransparency)
-            else
-                hideDrawing(lines[index])
-            end
-        else
-            hideDrawing(lines[index])
-        end
+    local l = ensureLines(state, "SkeletonLines", #SKELETON_R15)
+    for i, e in ipairs(edges) do
+        local a, b = state.PartMap[e[1]], state.PartMap[e[2]]
+        if a and b and a.Parent and b.Parent then
+            local pa, pb = cam:WorldToViewportPoint(a.Position), cam:WorldToViewportPoint(b.Position)
+            if pa.Z > 0 and pb.Z > 0 then
+                drawLine(l[i], Vector2.new(pa.X, pa.Y), Vector2.new(pb.X, pb.Y), o.Color, o.SkeletonThickness, o.SkeletonTransparency)
+            else hideDrawing(l[i]) end
+        else hideDrawing(l[i]) end
     end
-    for index = #edges + 1, #lines do hideDrawing(lines[index]) end
+    for i = #edges + 1, #l do hideDrawing(l[i]) end
 end
-
-local function updateTitle(state, options, minX, centerX, distance)
-    if not options.Title then
+local function updateTitle(state, o, mnY, cx, dist)
+    if not o.Title then
         hideDrawing(state.TitleDrawing)
         if state.Billboard then safeSet(state.Billboard, "Enabled", false) end
         return
     end
-
-    local title = makeTitleText(state.Target, options)
-    if options.ShowDistance then
-        title = string.format("%s  [%d %s]", title, math.floor(distance + 0.5), options.DistanceUnit or "studs")
-    end
-
-    local titleMode = string.lower(tostring(options.TitleMode or "Drawing"))
-
-    if titleMode == "billboard" then
+    local title = makeTitleText(state.Target, o)
+    if o.ShowDistance then title = string.format("%s  [%d %s]", title, math.floor(dist + .5), o.DistanceUnit or "studs") end
+    if string.lower(tostring(o.TitleMode or "Drawing")) == "billboard" then
         hideDrawing(state.TitleDrawing)
-        local billboard = createBillboard(state, options)
-        if not billboard then return end
+        local bb = createBillboard(state, o)
+        if not bb then return end
         local root = getRoot(state.Target, state.Parts)
-        if not root then safeSet(billboard, "Enabled", false); return end
-
-        safeSet(billboard, "Adornee", root)
-        safeSet(billboard, "StudsOffsetWorldSpace", options.BillboardOffset or Vector3.new(0, 2.9, 0))
-        safeSet(billboard, "Enabled", true)
-
-        local background = billboard:FindFirstChild("BG")
-        local label = background and background:FindFirstChild("Tag")
-        local stroke = background and background:FindFirstChild("Stroke")
-
-        if background then
-            background.BackgroundColor3 = Color3.fromRGB(10, 10, 14)
-            background.BackgroundTransparency = 0.22
+        if not root then safeSet(bb, "Enabled", false); return end
+        safeSet(bb, "Adornee", root); safeSet(bb, "StudsOffsetWorldSpace", o.BillboardOffset or Vector3.new(0, 2.9, 0)); safeSet(bb, "Enabled", true)
+        local bg = bb:FindFirstChild("BG")
+        local lb = bg and bg:FindFirstChild("Tag")
+        local st = bg and bg:FindFirstChild("Stroke")
+        if lb then
+            lb.Text = title; lb.RichText = o.TitleRichText ~= false; lb.TextColor3 = o.TitleColor; lb.TextSize = o.TitleSize
+            lb.TextStrokeTransparency = o.TitleOutline and 0 or 1
         end
-        if label then
-            label.Text = title
-            label.RichText = options.TitleRichText ~= false
-            label.TextColor3 = options.TitleColor
-            label.TextSize = options.TitleSize
-            label.TextStrokeColor3 = Color3.new(0, 0, 0)
-            label.TextStrokeTransparency = options.TitleOutline and 0 or 1
-            label.TextXAlignment = Enum.TextXAlignment.Center
-            label.TextYAlignment = Enum.TextYAlignment.Center
-        end
-        if stroke then
-            stroke.Thickness = 1
-            stroke.Transparency = 0.35
-            stroke.Color = options.Color
-        end
+        if st then st.Color = o.Color end
         return
     end
-
     if state.Billboard then safeSet(state.Billboard, "Enabled", false) end
-    local text = ensureDrawingText(state)
-    if text then
-        text.Text = title
-        text.Position = Vector2.new(centerX, minY - options.TitleOffset - options.TitleSize)
-        text.Color = options.TitleColor
-        text.Size = options.TitleSize
-        text.Outline = options.TitleOutline
-        text.Center = true
-        text.Visible = true
+    local t = ensureDrawingText(state)
+    if t then
+        t.Text = title; t.Position = Vector2.new(cx, mnY - o.TitleOffset - o.TitleSize)
+        t.Color = o.TitleColor; t.Size = o.TitleSize; t.Outline = o.TitleOutline; t.Center = true; t.Visible = true
     end
 end
-
 local function destroyState(state)
     hideState(state)
-    removeLines(state.Box2DLines)
-    removeLines(state.CornerLines)
-    removeLines(state.Box3DLines)
-    removeLines(state.SkeletonLines)
-    removeDrawing(state.TracerLine)
-    removeDrawing(state.TitleDrawing)
+    removeLines(state.Box2DLines); removeLines(state.CornerLines); removeLines(state.Box3DLines)
+    removeLines(state.SkeletonLines); removeLines(state.HealthLines)
+    removeDrawing(state.TracerLine); removeDrawing(state.TitleDrawing)
     destroyHighlight(state)
     if state.Billboard then pcall(function() state.Billboard:Destroy() end) end
 end
@@ -662,231 +381,203 @@ end
 
 local ESPObject = {}
 ESPObject.__index = ESPObject
-
-local function invalidateAll(self)
-    for _, state in pairs(self.Targets) do state.Dirty = true end
-end
+local function invalidateAll(self) for _, s in pairs(self.Targets) do s.Dirty = true end end
 
 function ESPObject:_renderFrame()
-    local camera = Workspace.CurrentCamera
-    if not camera then
-        for _, state in pairs(self.Targets) do hideState(state) end
-        return
-    end
-
-    local origin = getFrameOrigin(camera)
+    local cam = Workspace.CurrentCamera
+    if not cam then for _, s in pairs(self.Targets) do hideState(s) end return end
+    local origin = getFrameOrigin(cam)
     local invalid = {}
+    local hue = (os.clock() * 0.12) % 1
 
     for target, state in pairs(self.Targets) do
-        if not target.Parent then
-            invalid[#invalid + 1] = target
-            continue
+        if not target.Parent then invalid[#invalid + 1] = target; continue end
+        if state.NeedParts then
+            state.Parts = collectParts(target); state.PartMap = buildPartMap(target, state.Parts); state.NeedParts = false
         end
-
         if state.Dirty then
             state.Merged = mergeTable(self.Config, state.Options)
+            state.Live = copyTable(state.Merged)
             state.Dirty = false
         end
-        local options = state.Merged
+        local o = state.Live
+        for k, v in pairs(state.Merged) do o[k] = v end
 
-        if not self.Enabled or not options.Enabled then
-            hideState(state)
-            continue
+        if o.TeamColor then
+            local pl = Players:GetPlayerFromCharacter(target)
+            if pl and pl.TeamColor then o.Color = pl.TeamColor.Color end
         end
+        if o.Rainbow then o.Color = Color3.fromHSV(hue, 0.65, 1) end
 
-        local frame, size = getBounds(target, state.Parts)
-        if not frame or not size then hideState(state); continue end
-
-        local distance = getDistance(frame.Position, origin)
-        if distance > options.MaxDistance then hideState(state); continue end
-
-        local projected, minX, minY, maxX, maxY = projectCorners(camera, getWorldCorners(frame, size, state._world), state._proj)
-        if not projected then hideState(state); continue end
-
-        local centerX = (minX + maxX) * 0.5
-        local centerY = (minY + maxY) * 0.5
-
-        updateBox(state, options, projected, minX, minY, maxX, maxY)
-        updateTracer(state, options, camera, centerX, centerY)
-        updateSkeleton(state, options, camera)
-        updateTitle(state, options, minX, centerX, distance)
-        updateHighlights(state, options)
+        if not self.Enabled or not o.Enabled then hideState(state); continue end
+        local f, s = getBounds(target, state.Parts)
+        if not f or not s then hideState(state); continue end
+        local dist = (origin - f.Position).Magnitude
+        if dist > o.MaxDistance then hideState(state); continue end
+        local proj, mnX, mnY, mxX, mxY = projectCorners(cam, getWorldCorners(f, s, state._world), state._proj)
+        if not proj then hideState(state); continue end
+        local cx, cy = (mnX + mxX) * .5, (mnY + mxY) * .5
+        updateBox(state, o, proj, mnX, mnY, mxX, mxY)
+        updateHealth(state, o, mnX, mnY, mxY)
+        updateTracer(state, o, cam, cx, cy)
+        updateSkeleton(state, o, cam)
+        updateTitle(state, o, mnY, cx, dist)
+        updateHighlights(state, o)
     end
-
-    for _, target in ipairs(invalid) do self:Remove(target) end
+    for _, t in ipairs(invalid) do self:Remove(t) end
 end
 
 function ESPObject:Add(target, options)
     if typeof(target) ~= "Instance" or not target.Parent then return nil end
-
     if self.Targets[target] then
         if options then self:Update(target, options) end
         return self.Targets[target]
     end
-
     local parts = collectParts(target)
     if #parts == 0 then return nil end
-
     local state = {
-        Target = target,
-        Parts = parts,
-        PartMap = buildPartMap(target, parts),
-        Options = options and copyTable(options) or {},
-        Dirty = true,
-        _world = table.create(8),
-        _proj = table.create(8)
+        Target = target, Parts = parts, PartMap = buildPartMap(target, parts),
+        Options = options and copyTable(options) or {}, Dirty = true,
+        _world = table.create(8), _proj = table.create(8),
     }
-
     self.Targets[target] = state
     return state
 end
-
 function ESPObject:AddMany(targets)
-    local added = 0
-    for _, target in ipairs(targets) do
-        if self:Add(target) then added += 1 end
-    end
-    return added
+    local n = 0
+    for _, t in ipairs(targets) do if self:Add(t) then n += 1 end end
+    return n
 end
-
+function ESPObject:WatchFolder(folder, options)
+    if typeof(folder) ~= "Instance" then return nil end
+    local function consider(child)
+        if child:IsA("Model") or child:IsA("BasePart") then self:Add(child, options) end
+    end
+    for _, c in ipairs(folder:GetChildren()) do consider(c) end
+    local conns = {
+        folder.ChildAdded:Connect(function(c) task.defer(consider, c) end),
+        folder.ChildRemoved:Connect(function(c) self:Remove(c) end),
+    }
+    self._folderConns = self._folderConns or {}
+    self._folderConns[folder] = conns
+    return conns
+end
 function ESPObject:Remove(target)
     local state = self.Targets[target]
     if not state then return false end
-
     destroyState(state)
     self.Targets[target] = nil
-
-    for player, character in pairs(self.PlayerTargets) do
-        if character == target then self.PlayerTargets[player] = nil end
-    end
+    for pl, ch in pairs(self.PlayerTargets) do if ch == target then self.PlayerTargets[pl] = nil end end
     return true
 end
-
 function ESPObject:Update(target, options)
     if typeof(target) == "Instance" then
         local state = self.Targets[target]
         if not state then return self:Add(target, options) end
-        state.Options = mergeTable(state.Options, options)
-        state.Dirty = true
+        state.Options = mergeTable(state.Options, options); state.Dirty = true
         return state
     end
-
     local settings = target or options
     if type(settings) == "table" then return self:SetOptions(settings) end
     return self
 end
-
 function ESPObject:SetOptions(options)
     if type(options) ~= "table" then return self end
-
-    local previousPlayers = self.Config.Players
+    local prev = self.Config.Players
     self.Config = mergeTable(self.Config, options)
     invalidateAll(self)
-
     if options.Enabled ~= nil then self.Enabled = options.Enabled == true end
-    if options.Players ~= nil and options.Players ~= previousPlayers then
-        self:SetPlayersEnabled(options.Players)
-    end
+    if options.Players ~= nil and options.Players ~= prev then self:SetPlayersEnabled(options.Players) end
     return self
 end
-
 function ESPObject:SetColor(color)
     if typeof(color) ~= "Color3" then return self end
-    self.Config.Color = color
-    invalidateAll(self)
-    return self
+    self.Config.Color = color; invalidateAll(self); return self
 end
-
+function ESPObject:SetTargetColor(target, color)
+    return self:Update(target, { Color = color, TeamColor = false, Rainbow = false })
+end
 function ESPObject:SetEnabled(value)
-    self.Enabled = value == true
-    self.Config.Enabled = self.Enabled
-    invalidateAll(self)
-    if not self.Enabled then
-        for _, state in pairs(self.Targets) do hideState(state) end
-    end
+    self.Enabled = value == true; self.Config.Enabled = self.Enabled; invalidateAll(self)
+    if not self.Enabled then for _, s in pairs(self.Targets) do hideState(s) end end
     return self
 end
-
 function ESPObject:SetPlayersEnabled(value)
     value = value == true
     if value == self._PlayersEnabled then return self end
     self._PlayersEnabled = value
-
     if value then
         local function addPlayer(player)
             if player == LocalPlayer and not self.Config.IncludeLocalPlayer then return end
-
+            local charConn
             local function addCharacter(character)
-                if character and character.Parent then
-                    self.PlayerTargets[player] = character
-                    self:Add(character)
-                end
+                if not character then return end
+                self.PlayerTargets[player] = character
+                if charConn then charConn:Disconnect() end
+                charConn = character.DescendantAdded:Connect(function()
+                    local st = self.Targets[character]
+                    if st then st.NeedParts = true end
+                end)
+                self._charConns = self._charConns or {}
+                self._charConns[player] = charConn
+                task.spawn(function()
+                    local tries = 0
+                    while character.Parent and tries < 60 do
+                        if self:Add(character) then break end
+                        tries += 1; task.wait(0.1)
+                    end
+                end)
             end
-
             if player.Character then addCharacter(player.Character) end
-
-            local addedConnection = player.CharacterAdded:Connect(addCharacter)
-            local removingConnection = player.CharacterRemoving:Connect(function(character)
-                self:Remove(character)
-            end)
-            self.PlayerConnections[player] = {addedConnection, removingConnection}
+            local a = player.CharacterAdded:Connect(addCharacter)
+            local r = player.CharacterRemoving:Connect(function(ch) self:Remove(ch) end)
+            self.PlayerConnections[player] = { a, r }
         end
-
-        for _, player in ipairs(Players:GetPlayers()) do addPlayer(player) end
-
+        for _, pl in ipairs(Players:GetPlayers()) do addPlayer(pl) end
         self.PlayerAddedConnection = Players.PlayerAdded:Connect(addPlayer)
         self.PlayerRemovingConnection = Players.PlayerRemoving:Connect(function(player)
-            local character = self.PlayerTargets[player]
-            if character then self:Remove(character) end
-            local connections = self.PlayerConnections[player]
-            if connections then
-                for _, connection in ipairs(connections) do connection:Disconnect() end
-            end
-            self.PlayerConnections[player] = nil
-            self.PlayerTargets[player] = nil
+            local ch = self.PlayerTargets[player]
+            if ch then self:Remove(ch) end
+            local cc = self._charConns and self._charConns[player]
+            if cc then cc:Disconnect(); self._charConns[player] = nil end
+            local conns = self.PlayerConnections[player]
+            if conns then for _, c in ipairs(conns) do c:Disconnect() end end
+            self.PlayerConnections[player] = nil; self.PlayerTargets[player] = nil
         end)
     else
         if self.PlayerAddedConnection then self.PlayerAddedConnection:Disconnect(); self.PlayerAddedConnection = nil end
         if self.PlayerRemovingConnection then self.PlayerRemovingConnection:Disconnect(); self.PlayerRemovingConnection = nil end
-
-        for player, connections in pairs(self.PlayerConnections) do
-            for _, connection in ipairs(connections) do connection:Disconnect() end
-            self.PlayerConnections[player] = nil
+        for pl, conns in pairs(self.PlayerConnections) do
+            for _, c in ipairs(conns) do c:Disconnect() end
+            self.PlayerConnections[pl] = nil
         end
-
-        local playerTargets = {}
-        for _, character in pairs(self.PlayerTargets) do playerTargets[#playerTargets + 1] = character end
-        for _, character in ipairs(playerTargets) do self:Remove(character) end
+        if self._charConns then for _, c in pairs(self._charConns) do c:Disconnect() end; self._charConns = {} end
+        local list = {}
+        for _, ch in pairs(self.PlayerTargets) do list[#list + 1] = ch end
+        for _, ch in ipairs(list) do self:Remove(ch) end
         self.PlayerTargets = {}
     end
     return self
 end
-
 function ESPObject:Refresh()
     local invalid = {}
     for target, state in pairs(self.Targets) do
-        if not target.Parent then
-            invalid[#invalid + 1] = target
-        else
-            state.Parts = collectParts(target)
-            state.PartMap = buildPartMap(target, state.Parts)
-            state.Dirty = true
-        end
+        if not target.Parent then invalid[#invalid + 1] = target
+        else state.Parts = collectParts(target); state.PartMap = buildPartMap(target, state.Parts); state.Dirty = true end
     end
-    for _, target in ipairs(invalid) do self:Remove(target) end
+    for _, t in ipairs(invalid) do self:Remove(t) end
     return self
 end
-
 function ESPObject:GetTargets()
-    local result = {}
-    for target in pairs(self.Targets) do result[#result + 1] = target end
-    return result
+    local r = {}
+    for t in pairs(self.Targets) do r[#r + 1] = t end
+    return r
 end
-
 function ESPObject:Destroy()
     if self.Connection then self.Connection:Disconnect(); self.Connection = nil end
     self:SetPlayersEnabled(false)
-    for _, target in ipairs(self:GetTargets()) do self:Remove(target) end
+    if self._folderConns then for _, conns in pairs(self._folderConns) do for _, c in ipairs(conns) do c:Disconnect() end end end
+    for _, t in ipairs(self:GetTargets()) do self:Remove(t) end
     self.Destroyed = true
     Library._instances[self] = nil
     return true
@@ -899,38 +590,406 @@ Library._instances = setmetatable({}, { __mode = "k" })
 function Library:Create(name, options)
     local settings = mergeTable(DEFAULTS, options)
     local object = setmetatable({
-        Name = name or "ESP",
-        Config = settings,
-        Enabled = settings.Enabled,
-        Targets = {},
-        PlayerTargets = {},
-        PlayerConnections = {},
-        _PlayersEnabled = false,
-        Destroyed = false
+        Name = name or "ESP", Config = settings, Enabled = settings.Enabled,
+        Targets = {}, PlayerTargets = {}, PlayerConnections = {}, _charConns = {},
+        _PlayersEnabled = false, Destroyed = false,
     }, ESPObject)
-
     object.Connection = RunService.RenderStepped:Connect(function()
         if object.Destroyed then return end
         pcall(object._renderFrame, object)
     end)
-
     if settings.Players then object:SetPlayersEnabled(true) end
-
     Library._instances[object] = true
     return object
 end
-
-function Library.new(name, options)
-    return Library:Create(name, options)
+function Library.new(name, options) return Library:Create(name, options) end
+function Library:DestroyAll()
+    for o in pairs(self._instances) do pcall(function() o:Destroy() end) end
+    self._instances = setmetatable({}, { __mode = "k" })
+    if self._gui then pcall(function() self._gui:Destroy() end); self._gui = nil end
+    if self._guiConns then for _, c in ipairs(self._guiConns) do c:Disconnect() end; self._guiConns = nil end
 end
 
-function Library:DestroyAll()
-    for object in pairs(self._instances) do
-        pcall(function() object:Destroy() end)
+--============================ THEME / ICONS ===================--
+
+local COL = {
+    bg = Color3.fromRGB(16, 14, 22), panel = Color3.fromRGB(23, 20, 32), card = Color3.fromRGB(29, 25, 41),
+    line = Color3.fromRGB(47, 41, 66), text = Color3.fromRGB(238, 236, 247), muted = Color3.fromRGB(151, 146, 173),
+}
+local FALLBACK = { ["eye"] = "◉", ["sliders-horizontal"] = "≡", ["x"] = "✕", ["pin"] = "📌", ["rotate-ccw"] = "⟳", ["box"] = "▢", ["user"] = "👤", ["palette"] = "🎨", ["move"] = "✥", ["type"] = "T", ["activity"] = "∿" }
+local Nebula, iconCache = nil, {}
+local function loadIcons()
+    if Nebula ~= nil then return Nebula or nil end
+    local ok, lib = pcall(function() return loadstring(game:HttpGet("https://raw.nebulasoftworks.xyz/nebula-icon-library-loader"))() end)
+    Nebula = (ok and lib) or false
+    return Nebula or nil
+end
+local function iconId(name)
+    if iconCache[name] ~= nil then return iconCache[name] or nil end
+    local lib = loadIcons()
+    if not lib then iconCache[name] = false; return nil end
+    local ok, id = pcall(function() return lib:GetIcon(name, "Lucide") end)
+    iconCache[name] = (ok and id) or false
+    return iconCache[name] or nil
+end
+local function new(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do o[k] = v end
+    if parent then o.Parent = parent end
+    return o
+end
+local function corner(o, r) new("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
+local function stroke(o, c, t, tr) new("UIStroke", { Color = c, Thickness = t or 1, Transparency = tr or 0.4 }, o) end
+local function tween(o, t, p) local tw = Tween:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), p); tw:Play(); return tw end
+local function makeIcon(parent, name, size, color, pos)
+    local id = iconId(name)
+    if id then return new("ImageLabel", { BackgroundTransparency = 1, Image = "rbxassetid://" .. id, ImageColor3 = color, Size = UDim2.fromOffset(size, size), Position = pos }, parent) end
+    return new("TextLabel", { BackgroundTransparency = 1, Text = FALLBACK[name] or "•", TextColor3 = color, Font = Enum.Font.GothamBold, TextSize = size, Size = UDim2.fromOffset(size, size), Position = pos }, parent)
+end
+local function setIconColor(o, c) if o:IsA("ImageLabel") then o.ImageColor3 = c else o.TextColor3 = c end end
+
+--============================ GUI LINE POOL ===================--
+
+local function guiLinePool(parent, n, color)
+    local segs = {}
+    for i = 1, n do
+        segs[i] = new("Frame", { BorderSizePixel = 0, BackgroundColor3 = color, AnchorPoint = Vector2.new(.5, .5), Visible = false, ZIndex = 6 }, parent)
+        corner(segs[i], 1)
     end
-    self._instances = setmetatable({}, { __mode = "k" })
+    local used = 0
+    return {
+        Begin = function() used = 0 end,
+        Draw = function(a, b, c, t)
+            used += 1
+            local s = segs[used]
+            if not s then return end
+            local dx, dy = b.X - a.X, b.Y - a.Y
+            s.BackgroundColor3 = c
+            s.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), t)
+            s.Position = UDim2.fromOffset((a.X + b.X) * .5, (a.Y + b.Y) * .5)
+            s.Rotation = math.deg(math.atan2(dy, dx))
+            s.Visible = true
+        end,
+        Finish = function() for i = used + 1, n do segs[i].Visible = false end end,
+        SetColor = function(c) for _, s in ipairs(segs) do s.BackgroundColor3 = c end end,
+    }
+end
+
+--============================ PREVIEW =========================--
+
+local function buildPreview(parent, getOptions, accent)
+    local holder = new("Frame", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 240) }, parent)
+    corner(holder, 10); stroke(holder, COL.line, 1, 0.3)
+    local vf = new("ViewportFrame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), Ambient = Color3.fromRGB(200, 200, 210), LightColor = Color3.fromRGB(255, 255, 255), LightDirection = Vector3.new(-1, -1, -1) }, holder)
+    local world = new("WorldModel", {}, vf)
+    local cam = new("Camera", { CFrame = CFrame.new(0, 2.5, 9, 1, 0, 0, 0, 1, 0, 0, 0, 1), Focus = CFrame.new(0, 2.5, 0) }, vf)
+    vf.CurrentCamera = cam
+
+    local rig
+    local okRig, model = pcall(function() return Players:CreateHumanoidModelFromUserId(LocalPlayer.UserId) end)
+    if okRig and model then rig = model else
+        rig = new("Model", {}, nil)
+        local function part(name, size, pos)
+            local p = new("Part", { Name = name, Size = size, Position = pos, Anchored = true, CanCollide = false, Color = Color3.fromRGB(120, 110, 150) }, rig)
+            return p
+        end
+        part("Head", Vector3.new(1.2, 1.2, 1.2), Vector3.new(0, 4.6, 0))
+        part("Torso", Vector3.new(2, 2, 1), Vector3.new(0, 3, 0))
+        part("Left Arm", Vector3.new(1, 2, 1), Vector3.new(-1.5, 3, 0))
+        part("Right Arm", Vector3.new(1, 2, 1), Vector3.new(1.5, 3, 0))
+        part("Left Leg", Vector3.new(1, 2, 1), Vector3.new(-0.5, 1, 0))
+        part("Right Leg", Vector3.new(1, 2, 1), Vector3.new(0.5, 1, 0))
+    end
+    rig.Parent = world
+    pcall(function() rig:PivotTo(CFrame.new(0, 0, 0)) end)
+
+    local overlay = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), ZIndex = 5 }, holder)
+    local pool = guiLinePool(overlay, 64, accent)
+    local title = new("TextLabel", { BackgroundTransparency = 1, Text = "Preview", TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 13, Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(0, 8), ZIndex = 7, TextStrokeTransparency = 0.4 }, overlay)
+    local hl = new("Highlight", { FillTransparency = 0.82, OutlineTransparency = 0, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop }, world)
+    hl.Adornee = rig
+
+    local angle = 0
+    local conn = RunService.RenderStepped:Connect(function(dt)
+        angle += dt * 0.4
+        cam.CFrame = CFrame.new(math.sin(angle) * 9, 2.5, math.cos(angle) * 9) * CFrame.Angles(0, 0, 0)
+        cam.CFrame = CFrame.lookAt(cam.CFrame.Position, Vector3.new(0, 2.5, 0))
+        cam.Focus = CFrame.new(0, 2.5, 0)
+        local o = getOptions()
+        pool.Begin()
+        hl.Enabled = o.Highlight == true
+        hl.FillColor = o.FillColor or o.Color; hl.OutlineColor = o.OutlineColor or o.Color
+        hl.FillTransparency = o.FillTransparency; hl.OutlineTransparency = o.OutlineTransparency
+        local f, s = getBounds(rig, collectParts(rig))
+        if f and s then
+            local corners = getWorldCorners(f, s, table.create(8))
+            local proj, mnX, mnY, mxX, mxY = projectCorners(cam, corners, table.create(8))
+            if proj then
+                local c, t = o.Color, math.max(1, o.BoxThickness or 1.5)
+                local bt = string.lower(tostring(o.BoxType or "Corners"))
+                if bt == "2d" then
+                    local a, b, cc, d = Vector2.new(mnX, mnY), Vector2.new(mxX, mnY), Vector2.new(mxX, mxY), Vector2.new(mnX, mxY)
+                    pool.Draw(a, b, c, t); pool.Draw(b, cc, c, t); pool.Draw(cc, d, c, t); pool.Draw(d, a, c, t)
+                elseif bt == "corners" or bt == "corner" then
+                    local hz, vt = (mxX - mnX) * .27, (mxY - mnY) * .27
+                    pool.Draw(Vector2.new(mnX, mnY), Vector2.new(mnX + hz, mnY), c, t)
+                    pool.Draw(Vector2.new(mnX, mnY), Vector2.new(mnX, mnY + vt), c, t)
+                    pool.Draw(Vector2.new(mxX - hz, mnY), Vector2.new(mxX, mnY), c, t)
+                    pool.Draw(Vector2.new(mxX, mnY), Vector2.new(mxX, mnY + vt), c, t)
+                    pool.Draw(Vector2.new(mnX, mxY - vt), Vector2.new(mnX, mxY), c, t)
+                    pool.Draw(Vector2.new(mnX, mxY), Vector2.new(mnX + hz, mxY), c, t)
+                    pool.Draw(Vector2.new(mxX, mxY - vt), Vector2.new(mxX, mxY), c, t)
+                    pool.Draw(Vector2.new(mxX - hz, mxY), Vector2.new(mxX, mxY), c, t)
+                elseif bt == "3d" then
+                    for _, e in ipairs(BOX_3D_EDGES) do pool.Draw(proj[e[1]], proj[e[2]], c, t) end
+                end
+                if o.Skeleton then
+                    local map = buildPartMap(rig, collectParts(rig))
+                    local edges = map.UpperTorso and SKELETON_R15 or SKELETON_R6
+                    for _, e in ipairs(edges) do
+                        local a, b = map[e[1]], map[e[2]]
+                        if a and b then
+                            local pa, pb = cam:WorldToViewportPoint(a.Position), cam:WorldToViewportPoint(b.Position)
+                            if pa.Z > 0 and pb.Z > 0 then pool.Draw(Vector2.new(pa.X, pa.Y), Vector2.new(pb.X, pb.Y), c, math.max(1, o.SkeletonThickness or 1)) end
+                        end
+                    end
+                end
+                if o.Tracer then
+                    local W, H = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
+                    local from = o.TracerOrigin == "Top" and Vector2.new(W * .5, 0) or o.TracerOrigin == "Center" and Vector2.new(W * .5, H * .5) or Vector2.new(W * .5, H)
+                    pool.Draw(from, Vector2.new((mnX + mxX) * .5, (mnY + mxY) * .5), c, math.max(1, o.TracerThickness or 1))
+                end
+                if o.HealthBar then
+                    local x = mnX - 5
+                    pool.Draw(Vector2.new(x, mnY), Vector2.new(x, mxY), Color3.fromRGB(20, 20, 24), 3)
+                    pool.Draw(Vector2.new(x, mnY + (mxY - mnY) * 0.25), Vector2.new(x, mxY), Color3.fromRGB(120, 255, 140), 2)
+                end
+                title.Visible = o.Title == true
+                title.TextColor3 = o.TitleColor or COL.text
+                title.TextSize = o.TitleSize or 13
+                local txt = o.TitleText or "Preview"
+                if o.ShowDistance then txt = txt .. "  [42 " .. (o.DistanceUnit or "studs") .. "]" end
+                title.Text = txt
+                title.Position = UDim2.fromOffset(0, math.max(2, mnY - (o.TitleOffset or 5) - 16))
+            else
+                title.Visible = false
+            end
+        end
+        pool.Finish()
+    end)
+    return holder, conn, pool
+end
+
+--============================ SETTINGS GUI ====================--
+
+function Library:CreateGui(espObject)
+    if self._gui then pcall(function() self._gui:Destroy() end) end
+    self._guiConns = {}
+    local accent = GUI_DEFAULTS.GuiAccent
+    local live = mergeTable(DEFAULTS, espObject and espObject.Config or {})
+    live.Players = true
+
+    local screen = new("ScreenGui", { Name = "CortexSettings", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling })
+    protectGui(screen)
+    screen.Parent = HiddenContainer
+    self._gui = screen
+
+    local root = new("Frame", { BackgroundColor3 = COL.bg, BorderSizePixel = 0, Position = UDim2.fromOffset(24, 80), Size = UDim2.fromOffset(560, 400), BackgroundTransparency = 0.02 }, screen)
+    corner(root, 12); stroke(root, COL.line, 1, 0.3)
+    new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(210, 200, 235)), Rotation = 90 }, root)
+    local scaleObj = new("UIScale", { Scale = 1 }, root)
+
+    local header = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40) }, root)
+    new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1) }, header)
+    makeIcon(header, "eye", 16, accent, UDim2.fromOffset(12, 12))
+    new("TextLabel", { BackgroundTransparency = 1, Text = "Cortex", TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(36, 0), Size = UDim2.fromOffset(120, 40) }, header)
+    new("TextLabel", { BackgroundTransparency = 1, Text = "ESP Preview + Settings", TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(96, 0), Size = UDim2.fromOffset(200, 40) }, header)
+
+    local enabledPill = new("TextButton", { Text = "", BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -70, 0.5, 0), Size = UDim2.fromOffset(46, 22) }, header)
+    corner(enabledPill, 11)
+    local enabledKnob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(2, 2) }, enabledPill)
+    corner(enabledKnob, 9)
+    local closeBtn = new("TextButton", { BackgroundTransparency = 1, Text = "", Position = UDim2.new(1, -32, 0, 0), Size = UDim2.fromOffset(32, 40) }, header)
+    makeIcon(closeBtn, "x", 15, COL.muted, UDim2.fromOffset(8, 12))
+
+    local body = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 1, -40) }, root)
+    local left = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(230, 1, -20) }, body)
+    new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, left)
+    local right = new("ScrollingFrame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(252, 10), Size = UDim2.new(1, -264, 1, -20), CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 4, ScrollBarImageColor3 = accent, BorderSizePixel = 0 }, body)
+    new("UIPadding", { PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, right)
+    new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, right)
+
+    local applyFns = {}
+    local function apply()
+        if espObject then espObject:SetOptions(live) end
+        for _, fn in ipairs(applyFns) do fn() end
+    end
+    local function set(key, value) live[key] = value; apply() end
+
+    local _, previewConn, previewPool = buildPreview(left, function() return live end, accent)
+    table.insert(self._guiConns, previewConn)
+    table.insert(applyFns, function() previewPool.SetColor(live.Color) end)
+
+    local function section(text) new("TextLabel", { BackgroundTransparency = 1, Text = text, TextColor3 = COL.muted, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 16) }, right) end
+    local function toggle(label, key)
+        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 34) }, right)
+        corner(r, 8); stroke(r, COL.line, 1, 0.4)
+        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.6, 0, 1, 0) }, r)
+        local pill = new("TextButton", { Text = "", BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(40, 20) }, r)
+        corner(pill, 10)
+        local knob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(2, 2) }, pill)
+        corner(knob, 8)
+        local function paint()
+            local on = live[key] == true
+            tween(pill, 0.15, { BackgroundColor3 = on and accent or COL.line })
+            tween(knob, 0.15, { Position = on and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2) })
+        end
+        paint()
+        pill.MouseButton1Click:Connect(function() set(key, not live[key]); paint() end)
+    end
+    local function slider(label, key, min, max, fmt)
+        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 46) }, right)
+        corner(r, 8); stroke(r, COL.line, 1, 0.4)
+        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 4), Size = UDim2.new(0.6, 0, 0, 18) }, r)
+        local val = new("TextLabel", { BackgroundTransparency = 1, Text = fmt(live[key]), TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(0.6, 0, 0, 4), Size = UDim2.new(0.4, -10, 0, 18) }, r)
+        local track = new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Position = UDim2.fromOffset(10, 30), Size = UDim2.new(1, -20, 0, 6) }, r)
+        corner(track, 3)
+        local fill = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Size = UDim2.new(0, 0, 1, 0) }, track)
+        corner(fill, 3)
+        local knob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, AnchorPoint = Vector2.new(.5, .5), Size = UDim2.fromOffset(12, 12), ZIndex = 3 }, track)
+        corner(knob, 6)
+        local drag = false
+        local function setX(x)
+            local t = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+            local v = min + (max - min) * t
+            if key == "MaxDistance" or key == "TitleSize" then v = math.floor(v + .5) end
+            live[key] = v; val.Text = fmt(v); fill.Size = UDim2.new(t, 0, 1, 0); knob.Position = UDim2.new(t, 0, .5, 0)
+            apply()
+        end
+        local t0 = (live[key] - min) / (max - min)
+        fill.Size = UDim2.new(t0, 0, 1, 0); knob.Position = UDim2.new(t0, 0, .5, 0)
+        track.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = true; setX(i.Position.X) end end)
+        table.insert(self._guiConns, UIS.InputChanged:Connect(function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then setX(i.Position.X) end end))
+        table.insert(self._guiConns, UIS.InputEnded:Connect(function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then drag = false end end))
+    end
+    local function dropdown(label, key, values)
+        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 34), ClipsDescendants = true }, right)
+        corner(r, 8); stroke(r, COL.line, 1, 0.4)
+        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.5, 0, 0, 34) }, r)
+        local btn = new("TextButton", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Text = tostring(live[key]), TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 5), Size = UDim2.fromOffset(110, 24) }, r)
+        corner(btn, 6)
+        local list = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 34), Size = UDim2.new(1, -16, 0, #values * 26) }, r)
+        new("UIListLayout", { Padding = UDim.new(0, 2) }, list)
+        local open = false
+        for _, v in ipairs(values) do
+            local opt = new("TextButton", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Text = tostring(v), TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, Size = UDim2.new(1, 0, 0, 24) }, list)
+            corner(opt, 5)
+            opt.MouseButton1Click:Connect(function()
+                set(key, v); btn.Text = tostring(v); open = false
+                tween(r, 0.2, { Size = UDim2.new(1, 0, 0, 34) })
+            end)
+        end
+        btn.MouseButton1Click:Connect(function()
+            open = not open
+            tween(r, 0.2, { Size = UDim2.new(1, 0, 0, open and (34 + #values * 26 + 6) or 34) })
+        end)
+    end
+    local function colorRow()
+        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 34) }, right)
+        corner(r, 8); stroke(r, COL.line, 1, 0.4)
+        new("TextLabel", { BackgroundTransparency = 1, Text = "Color", TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.4, 0, 1, 0) }, r)
+        local sw = { Color3.fromRGB(178, 148, 255), Color3.fromRGB(139, 92, 246), Color3.fromRGB(236, 72, 153), Color3.fromRGB(64, 156, 255), Color3.fromRGB(52, 211, 153), Color3.fromRGB(255, 176, 32) }
+        for i, c in ipairs(sw) do
+            local s = new("TextButton", { Text = "", BackgroundColor3 = c, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8 - (i - 1) * 24, 0.5, 0), Size = UDim2.fromOffset(18, 18) }, r)
+            corner(s, 5)
+            s.MouseButton1Click:Connect(function() set("Color", c) end)
+        end
+    end
+
+    section("GENERAL")
+    toggle("Players (all)", "Players")
+    toggle("Include local", "IncludeLocalPlayer")
+    toggle("Team color", "TeamColor")
+    toggle("Rainbow", "Rainbow")
+    colorRow()
+    section("BOX")
+    dropdown("Box type", "BoxType", { "Corners", "2D", "3D", "None" })
+    slider("Thickness", "BoxThickness", 1, 5, function(v) return string.format("%.1f", v) end)
+    section("TRACER")
+    toggle("Tracer", "Tracer")
+    dropdown("Origin", "TracerOrigin", { "Bottom", "Center", "Top" })
+    slider("Thickness", "TracerThickness", 1, 5, function(v) return string.format("%.1f", v) end)
+    section("SKELETON / HEALTH")
+    toggle("Skeleton", "Skeleton")
+    toggle("Health bar", "HealthBar")
+    section("HIGHLIGHT")
+    toggle("Highlight", "Highlight")
+    slider("Fill transparency", "FillTransparency", 0, 1, function(v) return string.format("%.2f", v) end)
+    dropdown("Depth", "DepthMode", { Enum.HighlightDepthMode.AlwaysOnTop, Enum.HighlightDepthMode.Occluded })
+    section("TITLE")
+    toggle("Title", "Title")
+    dropdown("Mode", "TitleMode", { "Drawing", "Billboard" })
+    dropdown("Property", "TitleProperty", { "DisplayName", "Name" })
+    slider("Size", "TitleSize", 10, 22, function(v) return tostring(v) end)
+    toggle("Distance", "ShowDistance")
+    slider("Max distance", "MaxDistance", 50, 2000, function(v) return tostring(v) end)
+
+    -- enabled pill
+    local function paintEnabled()
+        local on = live.Enabled == true
+        tween(enabledPill, 0.15, { BackgroundColor3 = on and accent or COL.line })
+        tween(enabledKnob, 0.15, { Position = on and UDim2.fromOffset(26, 2) or UDim2.fromOffset(2, 2) })
+    end
+    paintEnabled()
+    enabledPill.MouseButton1Click:Connect(function()
+        live.Enabled = not live.Enabled
+        if espObject then espObject:SetEnabled(live.Enabled) end
+        paintEnabled()
+    end)
+    closeBtn.MouseButton1Click:Connect(function() root.Visible = false end)
+
+    -- drag
+    local drag, ds, sp = false, nil, nil
+    header.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            drag = true; ds = i.Position; sp = root.Position
+            i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then drag = false end end)
+        end
+    end)
+    table.insert(self._guiConns, UIS.InputChanged:Connect(function(i)
+        if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            local d = i.Position - ds
+            root.Position = UDim2.fromOffset(sp.X.Offset + d.X, sp.Y.Offset + d.Y)
+        end
+    end))
+
+    -- keybind + mobile
+    table.insert(self._guiConns, UIS.InputBegan:Connect(function(i, gp)
+        if gp then return end
+        if i.KeyCode == GUI_DEFAULTS.GuiToggleKey then root.Visible = not root.Visible end
+    end))
+    if GUI_DEFAULTS.GuiMobileButton and isTouch then
+        local fab = new("TextButton", { Text = "", BackgroundColor3 = COL.panel, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -16, 1, -16), Size = UDim2.fromOffset(48, 48), ZIndex = 50 }, screen)
+        corner(fab, 24); stroke(fab, accent, 1.5, 0.2)
+        makeIcon(fab, "eye", 20, accent, UDim2.fromOffset(14, 14))
+        fab.MouseButton1Click:Connect(function() root.Visible = not root.Visible end)
+    end
+
+    -- auto scale
+    local function applyScale()
+        local cam = Workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+        local base = GUI_DEFAULTS.GuiScale * (isTouch and 0.8 or 1)
+        if GUI_DEFAULTS.GuiAutoScale then base = base * math.clamp(math.min(vp.X * 0.94 / 560, vp.Y * 0.85 / 400), 0.5, 1) end
+        scaleObj.Scale = base
+    end
+    applyScale()
+    local cam = Workspace.CurrentCamera
+    if cam then table.insert(self._guiConns, cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyScale)) end
+
+    apply()
+    return screen
 end
 
 genv.Cortex = Library
-
 return Library
