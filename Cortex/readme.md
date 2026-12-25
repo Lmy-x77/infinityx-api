@@ -438,6 +438,46 @@ esp:Destroy()
 
 ---
 
+## Settings GUI + ESP Previewer
+
+### Player tracking fix
+Characters are now added reliably: `Add` retries until parts stream in, and `DescendantAdded` marks the target for part refresh. All players (including late joiners and respawns) receive ESP.
+
+### Object ESP
+`esp:WatchFolder(folder, options)` adds every current `Model`/`BasePart` child and auto-tracks `ChildAdded`/`ChildRemoved`.
+
+### Colors
+- `SetColor(color)` — global color.
+- `SetTargetColor(target, color)` — per-target override.
+- `TeamColor = true` — uses the player's `TeamColor`.
+- `Rainbow = true` — animated hue cycle.
+
+### Health bar
+`HealthBar = true` draws a vertical health bar left of the box (Humanoid-based).
+
+### Settings GUI + Previewer
+```lua
+local Cortex = loadstring(game:HttpGet("https://your-host/Cortex.lua"))()
+local esp = Cortex:Create("Players", { Players = true })
+Cortex:CreateGui(esp)
+```
+- Left: live **ESP preview** — a rig in a `ViewportFrame` with box/tracer/skeleton/highlight/title/health rendered over it, updating as you change settings.
+- Right: full settings — dropdowns (BoxType, TracerOrigin, TitleMode, TitleProperty, DepthMode), toggles (Players, IncludeLocal, TeamColor, Rainbow, Tracer, Skeleton, HealthBar, Highlight, Title, Distance), sliders (thickness, fill transparency, title size, max distance), and a color picker.
+- Header **Enabled** pill applies/disables the live ESP object.
+- Lilac premium theme, Nebula/Lucide icons (with fallback), drag, `Insert` keybind, mobile floating button, auto-scale, `gethui`/`protectgui`.
+
+### New API
+| Method | Description |
+|---|---|
+| `esp:WatchFolder(folder, options)` | Track all models/parts in a folder. |
+| `esp:SetTargetColor(target, color)` | Per-target color override. |
+| `Cortex:CreateGui(espObject)` | Open the settings/preview GUI bound to an ESP object. |
+
+### New options
+`Rainbow`, `TeamColor`, `HealthBar`, `HealthBarThickness`.
+
+---
+
 ## Examples
 
 ### Players ESP (corners + title + distance)
