@@ -457,7 +457,7 @@ Characters are now added reliably: `Add` retries until parts stream in, and `Des
 
 ### Settings GUI + Previewer
 ```lua
-local Cortex = loadstring(game:HttpGet("https://your-host/Cortex.lua"))()
+local Cortex = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Cortex/cortex.lua"))()
 local esp = Cortex:Create("Players", { Players = true })
 Cortex:CreateGui(esp)
 ```
