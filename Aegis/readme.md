@@ -74,7 +74,7 @@ There is **no anti-cheat-specific function**. `AcNeutralize` is generic and mark
 ## Installation
 
 ```lua
-local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+local Aegis = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Aegis/aegis.lua"))()
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -159,7 +159,7 @@ Actions on a matched table: `Detected` → `false`, `Kill` → no-op (only with 
 ### 1. Default hardening
 
 ```lua
-local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+local Aegis = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Aegis/aegis.lua"))()
 if not game:IsLoaded() then game.Loaded:Wait() end
 Aegis.CreateSettings({})
 ```
@@ -297,7 +297,7 @@ All of these use the **generic** options. There is no Adonis-specific function.
 ### A1. Standard Adonis profile
 
 ```lua
-local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+local Aegis = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Aegis/aegis.lua"))()
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 Aegis.CreateSettings({
@@ -394,10 +394,10 @@ Aegis.AddIndexSpoof("Humanoid", "JumpPower", 50)
 ### A6. Adonis + Vanta (no kick conflict)
 
 ```lua
-local Vanta = loadstring(game:HttpGet("https://your-host/Vanta.lua"))()
+local Vanta = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Vanta/vanta.lua"))()
 Vanta.CreateSettings({ AntiKick = true })
 
-local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+local Aegis = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Aegis/aegis.lua"))()
 Aegis.CreateSettings({
     KickShield   = false,   -- Vanta owns the kick path
     AcNeutralize = true,
@@ -411,13 +411,13 @@ Aegis.CreateSettings({
 ### A7. Full stack — Aegis + Vanta + Cortex
 
 ```lua
-local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+local Aegis = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Aegis/aegis.lua"))()
 Aegis.CreateSettings({ KickShield = false, AcNeutralize = true, AcMinScore = 3, HookShield = true })
 
-local Vanta = loadstring(game:HttpGet("https://your-host/Vanta.lua"))()
+local Vanta = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Vanta/vanta.lua"))()
 Vanta.CreateSettings({ AntiKick = true, QualityLevel = 1, ShowGui = true })
 
-local Cortex = loadstring(game:HttpGet("https://your-host/Cortex.lua"))()
+local Cortex = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Cortex/cortex.lua"))()
 local esp = Cortex:Create("Players", { Players = true, Enabled = false })
 Cortex:CreateGui(esp)
 ```
