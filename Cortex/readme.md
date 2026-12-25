@@ -175,7 +175,7 @@ local Cortex = loadstring([[
 ## Quick Start
 
 ```lua
-local Cortex = loadstring(game:HttpGet("https://your-host.dev/Cortex.lua"))()
+local Cortex = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Cortex/cortex.lua"))()
 
 local esp = Cortex:Create("Players", {
     Players = true,
