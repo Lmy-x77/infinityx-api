@@ -1,7 +1,7 @@
 -- Cortex | ESP library + settings/preview GUI
 -- Create(name, options) -> Add/Update/SetOptions -> Refresh -> Destroy
 
-local Library = { Version = "2.0.0" }
+local Library = { Version = "2.1.0" }
 
 local genv = (getgenv and getgenv()) or shared
 if genv.Cortex and genv.Cortex.DestroyAll then pcall(genv.Cortex.DestroyAll, genv.Cortex) end
@@ -306,10 +306,8 @@ local function updateHealth(state, o, mnX, mnY, mxY)
     local l = ensureLines(state, "HealthLines", 2)
     local frac = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
     local x = mnX - 5
-    local top, bot = Vector2.new(x, mnY), Vector2.new(x, mxY)
-    drawLine(l[1], top, bot, Color3.fromRGB(20, 20, 24), o.HealthBarThickness + 1, 1)
-    local fillTop = Vector2.new(x, mxY - (mxY - mnY) * frac)
-    drawLine(l[2], fillTop, bot, Color3.fromRGB(120, 255, 140), o.HealthBarThickness, 1)
+    drawLine(l[1], Vector2.new(x, mnY), Vector2.new(x, mxY), Color3.fromRGB(20, 20, 24), o.HealthBarThickness + 1, 1)
+    drawLine(l[2], Vector2.new(x, mxY - (mxY - mnY) * frac), Vector2.new(x, mxY), Color3.fromRGB(120, 255, 140), o.HealthBarThickness, 1)
 end
 local function updateTracer(state, o, cam, cx, cy)
     if not o.Tracer then hideDrawing(state.TracerLine); return end
@@ -402,13 +400,11 @@ function ESPObject:_renderFrame()
         end
         local o = state.Live
         for k, v in pairs(state.Merged) do o[k] = v end
-
         if o.TeamColor then
             local pl = Players:GetPlayerFromCharacter(target)
             if pl and pl.TeamColor then o.Color = pl.TeamColor.Color end
         end
         if o.Rainbow then o.Color = Color3.fromHSV(hue, 0.65, 1) end
-
         if not self.Enabled or not o.Enabled then hideState(state); continue end
         local f, s = getBounds(target, state.Parts)
         if not f or not s then hideState(state); continue end
@@ -613,10 +609,11 @@ end
 --============================ THEME / ICONS ===================--
 
 local COL = {
-    bg = Color3.fromRGB(16, 14, 22), panel = Color3.fromRGB(23, 20, 32), card = Color3.fromRGB(29, 25, 41),
-    line = Color3.fromRGB(47, 41, 66), text = Color3.fromRGB(238, 236, 247), muted = Color3.fromRGB(151, 146, 173),
+    bg = Color3.fromRGB(15, 13, 21), panel = Color3.fromRGB(22, 19, 31), card = Color3.fromRGB(28, 24, 40),
+    cardHover = Color3.fromRGB(35, 30, 50), line = Color3.fromRGB(47, 41, 66),
+    text = Color3.fromRGB(238, 236, 247), muted = Color3.fromRGB(151, 146, 173),
 }
-local FALLBACK = { ["eye"] = "◉", ["sliders-horizontal"] = "≡", ["x"] = "✕", ["pin"] = "📌", ["rotate-ccw"] = "⟳", ["box"] = "▢", ["user"] = "👤", ["palette"] = "🎨", ["move"] = "✥", ["type"] = "T", ["activity"] = "∿" }
+local FALLBACK = { ["eye"] = "◉", ["x"] = "✕", ["rotate-ccw"] = "⟳", ["chevron-down"] = "▾", ["move-3d"] = "✥", ["sliders-horizontal"] = "≡" }
 local Nebula, iconCache = nil, {}
 local function loadIcons()
     if Nebula ~= nil then return Nebula or nil end
@@ -640,13 +637,20 @@ local function new(class, props, parent)
 end
 local function corner(o, r) new("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
 local function stroke(o, c, t, tr) new("UIStroke", { Color = c, Thickness = t or 1, Transparency = tr or 0.4 }, o) end
-local function tween(o, t, p) local tw = Tween:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), p); tw:Play(); return tw end
-local function makeIcon(parent, name, size, color, pos)
+local function tween(o, t, p, style)
+    local tw = Tween:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quart, Enum.EasingDirection.Out), p)
+    tw:Play(); return tw
+end
+local function makeIcon(parent, name, size, color, pos, anchor)
     local id = iconId(name)
-    if id then return new("ImageLabel", { BackgroundTransparency = 1, Image = "rbxassetid://" .. id, ImageColor3 = color, Size = UDim2.fromOffset(size, size), Position = pos }, parent) end
-    return new("TextLabel", { BackgroundTransparency = 1, Text = FALLBACK[name] or "•", TextColor3 = color, Font = Enum.Font.GothamBold, TextSize = size, Size = UDim2.fromOffset(size, size), Position = pos }, parent)
+    if id then return new("ImageLabel", { BackgroundTransparency = 1, Image = "rbxassetid://" .. id, ImageColor3 = color, Size = UDim2.fromOffset(size, size), Position = pos, AnchorPoint = anchor or Vector2.zero }, parent) end
+    return new("TextLabel", { BackgroundTransparency = 1, Text = FALLBACK[name] or "•", TextColor3 = color, Font = Enum.Font.GothamBold, TextSize = size, Size = UDim2.fromOffset(size, size), Position = pos, AnchorPoint = anchor or Vector2.zero }, parent)
 end
 local function setIconColor(o, c) if o:IsA("ImageLabel") then o.ImageColor3 = c else o.TextColor3 = c end end
+local function hoverable(f)
+    f.MouseEnter:Connect(function() tween(f, 0.12, { BackgroundColor3 = COL.cardHover }) end)
+    f.MouseLeave:Connect(function() tween(f, 0.12, { BackgroundColor3 = COL.card }) end)
+end
 
 --============================ GUI LINE POOL ===================--
 
@@ -677,12 +681,22 @@ end
 
 --============================ PREVIEW =========================--
 
-local function buildPreview(parent, getOptions, accent)
-    local holder = new("Frame", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 240) }, parent)
-    corner(holder, 10); stroke(holder, COL.line, 1, 0.3)
-    local vf = new("ViewportFrame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), Ambient = Color3.fromRGB(200, 200, 210), LightColor = Color3.fromRGB(255, 255, 255), LightDirection = Vector3.new(-1, -1, -1) }, holder)
+local function previewProject(cam, pos, W, H)
+    local rel = cam.CFrame:PointToObjectSpace(pos)
+    local depth = -rel.Z
+    if depth <= 0.05 then return nil end
+    local scale = (H * 0.5) / math.tan(math.rad(cam.FieldOfView) * 0.5)
+    return Vector2.new(W * 0.5 + rel.X * scale / depth, H * 0.5 - rel.Y * scale / depth)
+end
+
+local function buildPreview(parent, getOptions, accent, conns)
+    local holder = new("Frame", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 252), ClipsDescendants = true }, parent)
+    corner(holder, 12); stroke(holder, COL.line, 1, 0.25)
+    new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(30, 26, 42), Color3.fromRGB(20, 17, 28)), Rotation = 90 }, holder)
+
+    local vf = new("ViewportFrame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), Ambient = Color3.fromRGB(210, 210, 220), LightColor = Color3.fromRGB(255, 255, 255), LightDirection = Vector3.new(-0.6, -1, -0.6) }, holder)
     local world = new("WorldModel", {}, vf)
-    local cam = new("Camera", { CFrame = CFrame.new(0, 2.5, 9, 1, 0, 0, 0, 1, 0, 0, 0, 1), Focus = CFrame.new(0, 2.5, 0) }, vf)
+    local cam = new("Camera", { FieldOfView = 55 }, vf)
     vf.CurrentCamera = cam
 
     local rig
@@ -690,8 +704,7 @@ local function buildPreview(parent, getOptions, accent)
     if okRig and model then rig = model else
         rig = new("Model", {}, nil)
         local function part(name, size, pos)
-            local p = new("Part", { Name = name, Size = size, Position = pos, Anchored = true, CanCollide = false, Color = Color3.fromRGB(120, 110, 150) }, rig)
-            return p
+            return new("Part", { Name = name, Size = size, Position = pos, Anchored = true, CanCollide = false, Color = Color3.fromRGB(120, 110, 150) }, rig)
         end
         part("Head", Vector3.new(1.2, 1.2, 1.2), Vector3.new(0, 4.6, 0))
         part("Torso", Vector3.new(2, 2, 1), Vector3.new(0, 3, 0))
@@ -703,29 +716,80 @@ local function buildPreview(parent, getOptions, accent)
     rig.Parent = world
     pcall(function() rig:PivotTo(CFrame.new(0, 0, 0)) end)
 
-    local overlay = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), ZIndex = 5 }, holder)
-    local pool = guiLinePool(overlay, 64, accent)
-    local title = new("TextLabel", { BackgroundTransparency = 1, Text = "Preview", TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 13, Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(0, 8), ZIndex = 7, TextStrokeTransparency = 0.4 }, overlay)
-    local hl = new("Highlight", { FillTransparency = 0.82, OutlineTransparency = 0, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop }, world)
-    hl.Adornee = rig
+    local center = Vector3.new(0, 2.5, 0)
+    pcall(function() center = rig:GetBoundingBox().Position end)
+    local rigParts = collectParts(rig)
+    local origColors = {}
+    for _, p in ipairs(rigParts) do origColors[p] = p.Color end
+    local partMap = buildPartMap(rig, rigParts)
+    local skEdges = partMap.UpperTorso and SKELETON_R15 or SKELETON_R6
 
-    local angle = 0
-    local conn = RunService.RenderStepped:Connect(function(dt)
-        angle += dt * 0.4
-        cam.CFrame = CFrame.new(math.sin(angle) * 9, 2.5, math.cos(angle) * 9) * CFrame.Angles(0, 0, 0)
-        cam.CFrame = CFrame.lookAt(cam.CFrame.Position, Vector3.new(0, 2.5, 0))
-        cam.Focus = CFrame.new(0, 2.5, 0)
+    local overlay = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), ZIndex = 5 }, holder)
+    local pool = guiLinePool(overlay, 80, accent)
+    local title = new("TextLabel", { BackgroundTransparency = 1, Text = "Preview", TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 13, Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(0, 8), ZIndex = 7, TextStrokeTransparency = 0.4 }, overlay)
+    new("TextLabel", { BackgroundTransparency = 1, Text = isTouch and "drag to rotate" or "hover / drag to rotate", TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 10, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Size = UDim2.fromOffset(160, 12), ZIndex = 7 }, holder)
+    local resetBtn = new("TextButton", { BackgroundTransparency = 1, Text = "", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 6), Size = UDim2.fromOffset(24, 24), ZIndex = 8 }, holder)
+    makeIcon(resetBtn, "rotate-ccw", 14, COL.muted, UDim2.fromOffset(5, 5))
+
+    local angle, targetAngle = 0, 0
+    local radius = 7.5
+    local hovering, touching, lastX = false, false, 0
+
+    holder.MouseEnter:Connect(function() hovering = true; lastX = UIS:GetMouseLocation().X end)
+    holder.MouseLeave:Connect(function() hovering = false end)
+    holder.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch then touching = true; lastX = i.Position.X end
+    end)
+    holder.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.Touch then touching = false end
+    end)
+    table.insert(conns, UIS.InputChanged:Connect(function(i)
+        local isMouse = hovering and i.UserInputType == Enum.UserInputType.MouseMovement
+        local isTouchMove = touching and i.UserInputType == Enum.UserInputType.Touch
+        if isMouse or isTouchMove then
+            local x = i.Position.X
+            targetAngle += (x - lastX) * 0.012
+            lastX = x
+        end
+    end))
+    resetBtn.MouseButton1Click:Connect(function() targetAngle = 0 end)
+
+    local lastHighlight = nil
+    local conn = RunService.RenderStepped:Connect(function()
+        angle += (targetAngle - angle) * 0.25
+        local camPos = center + Vector3.new(math.sin(angle) * radius, 0.4, math.cos(angle) * radius)
+        cam.CFrame = CFrame.lookAt(camPos, center)
+        cam.Focus = CFrame.new(center)
+
+        local W, H = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
+        if W < 8 or H < 8 then return end
         local o = getOptions()
+        local color = o.Color
+        if o.Rainbow then color = Color3.fromHSV((os.clock() * 0.12) % 1, 0.65, 1) end
+
+        if o.Highlight ~= lastHighlight then
+            lastHighlight = o.Highlight
+            for _, p in ipairs(rigParts) do
+                p.Color = o.Highlight and (o.FillColor or color) or origColors[p]
+            end
+        elseif o.Highlight then
+            for _, p in ipairs(rigParts) do p.Color = o.FillColor or color end
+        end
+
         pool.Begin()
-        hl.Enabled = o.Highlight == true
-        hl.FillColor = o.FillColor or o.Color; hl.OutlineColor = o.OutlineColor or o.Color
-        hl.FillTransparency = o.FillTransparency; hl.OutlineTransparency = o.OutlineTransparency
-        local f, s = getBounds(rig, collectParts(rig))
+        local f, s = getBounds(rig, rigParts)
         if f and s then
             local corners = getWorldCorners(f, s, table.create(8))
-            local proj, mnX, mnY, mxX, mxY = projectCorners(cam, corners, table.create(8))
-            if proj then
-                local c, t = o.Color, math.max(1, o.BoxThickness or 1.5)
+            local proj, ok = table.create(8), true
+            local mnX, mnY, mxX, mxY = math.huge, math.huge, -math.huge, -math.huge
+            for i = 1, 8 do
+                local p = previewProject(cam, corners[i], W, H)
+                if not p then ok = false; break end
+                proj[i] = p
+                mnX = math.min(mnX, p.X); mnY = math.min(mnY, p.Y); mxX = math.max(mxX, p.X); mxY = math.max(mxY, p.Y)
+            end
+            if ok then
+                local c, t = color, math.max(1, o.BoxThickness or 1.5)
                 local bt = string.lower(tostring(o.BoxType or "Corners"))
                 if bt == "2d" then
                     local a, b, cc, d = Vector2.new(mnX, mnY), Vector2.new(mxX, mnY), Vector2.new(mxX, mxY), Vector2.new(mnX, mxY)
@@ -744,18 +808,15 @@ local function buildPreview(parent, getOptions, accent)
                     for _, e in ipairs(BOX_3D_EDGES) do pool.Draw(proj[e[1]], proj[e[2]], c, t) end
                 end
                 if o.Skeleton then
-                    local map = buildPartMap(rig, collectParts(rig))
-                    local edges = map.UpperTorso and SKELETON_R15 or SKELETON_R6
-                    for _, e in ipairs(edges) do
-                        local a, b = map[e[1]], map[e[2]]
+                    for _, e in ipairs(skEdges) do
+                        local a, b = partMap[e[1]], partMap[e[2]]
                         if a and b then
-                            local pa, pb = cam:WorldToViewportPoint(a.Position), cam:WorldToViewportPoint(b.Position)
-                            if pa.Z > 0 and pb.Z > 0 then pool.Draw(Vector2.new(pa.X, pa.Y), Vector2.new(pb.X, pb.Y), c, math.max(1, o.SkeletonThickness or 1)) end
+                            local pa, pb = previewProject(cam, a.Position, W, H), previewProject(cam, b.Position, W, H)
+                            if pa and pb then pool.Draw(pa, pb, c, math.max(1, o.SkeletonThickness or 1)) end
                         end
                     end
                 end
                 if o.Tracer then
-                    local W, H = overlay.AbsoluteSize.X, overlay.AbsoluteSize.Y
                     local from = o.TracerOrigin == "Top" and Vector2.new(W * .5, 0) or o.TracerOrigin == "Center" and Vector2.new(W * .5, H * .5) or Vector2.new(W * .5, H)
                     pool.Draw(from, Vector2.new((mnX + mxX) * .5, (mnY + mxY) * .5), c, math.max(1, o.TracerThickness or 1))
                 end
@@ -777,14 +838,17 @@ local function buildPreview(parent, getOptions, accent)
         end
         pool.Finish()
     end)
-    return holder, conn, pool
+    table.insert(conns, conn)
+    return holder, pool
 end
 
 --============================ SETTINGS GUI ====================--
 
 function Library:CreateGui(espObject)
     if self._gui then pcall(function() self._gui:Destroy() end) end
+    if self._guiConns then for _, c in ipairs(self._guiConns) do c:Disconnect() end end
     self._guiConns = {}
+    local conns = self._guiConns
     local accent = GUI_DEFAULTS.GuiAccent
     local live = mergeTable(DEFAULTS, espObject and espObject.Config or {})
     live.Players = true
@@ -794,28 +858,33 @@ function Library:CreateGui(espObject)
     screen.Parent = HiddenContainer
     self._gui = screen
 
-    local root = new("Frame", { BackgroundColor3 = COL.bg, BorderSizePixel = 0, Position = UDim2.fromOffset(24, 80), Size = UDim2.fromOffset(560, 400), BackgroundTransparency = 0.02 }, screen)
-    corner(root, 12); stroke(root, COL.line, 1, 0.3)
-    new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(210, 200, 235)), Rotation = 90 }, root)
-    local scaleObj = new("UIScale", { Scale = 1 }, root)
+    local root = new("Frame", { BackgroundColor3 = COL.bg, BorderSizePixel = 0, Position = UDim2.fromOffset(24, 80), Size = UDim2.fromOffset(560, 410), BackgroundTransparency = 0.02 }, screen)
+    corner(root, 14); stroke(root, COL.line, 1, 0.25)
+    new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(205, 195, 232)), Rotation = 90 }, root)
+    local scaleObj = new("UIScale", { Scale = 0.9 }, root)
 
-    local header = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40) }, root)
+    local header = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 44) }, root)
     new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1) }, header)
-    makeIcon(header, "eye", 16, accent, UDim2.fromOffset(12, 12))
-    new("TextLabel", { BackgroundTransparency = 1, Text = "Cortex", TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(36, 0), Size = UDim2.fromOffset(120, 40) }, header)
-    new("TextLabel", { BackgroundTransparency = 1, Text = "ESP Preview + Settings", TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(96, 0), Size = UDim2.fromOffset(200, 40) }, header)
+    local logo = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Position = UDim2.fromOffset(12, 12), Size = UDim2.fromOffset(20, 20) }, header)
+    corner(logo, 6)
+    makeIcon(logo, "eye", 12, COL.bg, UDim2.fromOffset(4, 4))
+    new("TextLabel", { BackgroundTransparency = 1, Text = "Cortex", TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(40, 0), Size = UDim2.fromOffset(70, 44) }, header)
+    new("TextLabel", { BackgroundTransparency = 1, Text = "ESP Preview + Settings", TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(104, 0), Size = UDim2.fromOffset(200, 44) }, header)
 
     local enabledPill = new("TextButton", { Text = "", BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -70, 0.5, 0), Size = UDim2.fromOffset(46, 22) }, header)
     corner(enabledPill, 11)
+    local enabledStroke = stroke(enabledPill, accent, 1.5, 1)
     local enabledKnob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(2, 2) }, enabledPill)
     corner(enabledKnob, 9)
-    local closeBtn = new("TextButton", { BackgroundTransparency = 1, Text = "", Position = UDim2.new(1, -32, 0, 0), Size = UDim2.fromOffset(32, 40) }, header)
-    makeIcon(closeBtn, "x", 15, COL.muted, UDim2.fromOffset(8, 12))
+    local closeBtn = new("TextButton", { BackgroundTransparency = 1, Text = "", Position = UDim2.new(1, -34, 0, 0), Size = UDim2.fromOffset(34, 44) }, header)
+    local closeIc = makeIcon(closeBtn, "x", 15, COL.muted, UDim2.fromOffset(9, 14))
+    closeBtn.MouseEnter:Connect(function() setIconColor(closeIc, COL.text) end)
+    closeBtn.MouseLeave:Connect(function() setIconColor(closeIc, COL.muted) end)
 
-    local body = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 1, -40) }, root)
-    local left = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(230, 1, -20) }, body)
+    local body = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 44), Size = UDim2.new(1, 0, 1, -44) }, root)
+    local left = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 10), Size = UDim2.fromOffset(232, 1, -20) }, body)
     new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, left)
-    local right = new("ScrollingFrame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(252, 10), Size = UDim2.new(1, -264, 1, -20), CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 4, ScrollBarImageColor3 = accent, BorderSizePixel = 0 }, body)
+    local right = new("ScrollingFrame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(254, 10), Size = UDim2.new(1, -266, 1, -20), CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 4, ScrollBarImageColor3 = accent, BorderSizePixel = 0 }, body)
     new("UIPadding", { PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, right)
     new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, right)
 
@@ -826,38 +895,41 @@ function Library:CreateGui(espObject)
     end
     local function set(key, value) live[key] = value; apply() end
 
-    local _, previewConn, previewPool = buildPreview(left, function() return live end, accent)
-    table.insert(self._guiConns, previewConn)
+    local _, previewPool = buildPreview(left, function() return live end, accent, conns)
     table.insert(applyFns, function() previewPool.SetColor(live.Color) end)
 
-    local function section(text) new("TextLabel", { BackgroundTransparency = 1, Text = text, TextColor3 = COL.muted, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 16) }, right) end
+    local function section(text)
+        local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 18) }, right)
+        new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Position = UDim2.fromOffset(0, 4), Size = UDim2.fromOffset(3, 10) }, r)
+        new("TextLabel", { BackgroundTransparency = 1, Text = text, TextColor3 = COL.muted, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(9, 0), Size = UDim2.new(1, -9, 1, 0) }, r)
+    end
     local function toggle(label, key)
-        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 34) }, right)
-        corner(r, 8); stroke(r, COL.line, 1, 0.4)
-        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.6, 0, 1, 0) }, r)
-        local pill = new("TextButton", { Text = "", BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(40, 20) }, r)
+        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 36) }, right)
+        corner(r, 9); stroke(r, COL.line, 1, 0.4); hoverable(r)
+        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.6, 0, 1, 0) }, r)
+        local pill = new("TextButton", { Text = "", BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(40, 20) }, r)
         corner(pill, 10)
         local knob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(2, 2) }, pill)
         corner(knob, 8)
         local function paint()
             local on = live[key] == true
-            tween(pill, 0.15, { BackgroundColor3 = on and accent or COL.line })
-            tween(knob, 0.15, { Position = on and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2) })
+            tween(pill, 0.16, { BackgroundColor3 = on and accent or COL.line })
+            tween(knob, 0.16, { Position = on and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2) })
         end
         paint()
         pill.MouseButton1Click:Connect(function() set(key, not live[key]); paint() end)
     end
     local function slider(label, key, min, max, fmt)
-        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 46) }, right)
-        corner(r, 8); stroke(r, COL.line, 1, 0.4)
-        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 4), Size = UDim2.new(0.6, 0, 0, 18) }, r)
-        local val = new("TextLabel", { BackgroundTransparency = 1, Text = fmt(live[key]), TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(0.6, 0, 0, 4), Size = UDim2.new(0.4, -10, 0, 18) }, r)
-        local track = new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Position = UDim2.fromOffset(10, 30), Size = UDim2.new(1, -20, 0, 6) }, r)
+        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 48) }, right)
+        corner(r, 9); stroke(r, COL.line, 1, 0.4); hoverable(r)
+        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 5), Size = UDim2.new(0.6, 0, 0, 18) }, r)
+        local val = new("TextLabel", { BackgroundTransparency = 1, Text = fmt(live[key]), TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(0.6, 0, 0, 5), Size = UDim2.new(0.4, -12, 0, 18) }, r)
+        local track = new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Position = UDim2.fromOffset(12, 32), Size = UDim2.new(1, -24, 0, 6) }, r)
         corner(track, 3)
         local fill = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Size = UDim2.new(0, 0, 1, 0) }, track)
         corner(fill, 3)
-        local knob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, AnchorPoint = Vector2.new(.5, .5), Size = UDim2.fromOffset(12, 12), ZIndex = 3 }, track)
-        corner(knob, 6)
+        local knob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, AnchorPoint = Vector2.new(.5, .5), Size = UDim2.fromOffset(14, 14), ZIndex = 3 }, track)
+        corner(knob, 7)
         local drag = false
         local function setX(x)
             local t = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
@@ -869,41 +941,52 @@ function Library:CreateGui(espObject)
         local t0 = (live[key] - min) / (max - min)
         fill.Size = UDim2.new(t0, 0, 1, 0); knob.Position = UDim2.new(t0, 0, .5, 0)
         track.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = true; setX(i.Position.X) end end)
-        table.insert(self._guiConns, UIS.InputChanged:Connect(function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then setX(i.Position.X) end end))
-        table.insert(self._guiConns, UIS.InputEnded:Connect(function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then drag = false end end))
+        table.insert(conns, UIS.InputChanged:Connect(function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then setX(i.Position.X) end end))
+        table.insert(conns, UIS.InputEnded:Connect(function(i) if drag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then drag = false end end))
     end
     local function dropdown(label, key, values)
-        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 34), ClipsDescendants = true }, right)
-        corner(r, 8); stroke(r, COL.line, 1, 0.4)
-        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.5, 0, 0, 34) }, r)
-        local btn = new("TextButton", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Text = tostring(live[key]), TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 5), Size = UDim2.fromOffset(110, 24) }, r)
+        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 36), ClipsDescendants = true }, right)
+        corner(r, 9); stroke(r, COL.line, 1, 0.4)
+        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.5, 0, 0, 36) }, r)
+        local btn = new("TextButton", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Text = tostring(live[key]), TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 6), Size = UDim2.fromOffset(116, 24) }, r)
         corner(btn, 6)
-        local list = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 34), Size = UDim2.new(1, -16, 0, #values * 26) }, r)
+        local chev = makeIcon(btn, "chevron-down", 12, COL.muted, UDim2.new(1, -18, 0.5, -6))
+        local list = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 36), Size = UDim2.new(1, -20, 0, #values * 26) }, r)
         new("UIListLayout", { Padding = UDim.new(0, 2) }, list)
         local open = false
         for _, v in ipairs(values) do
             local opt = new("TextButton", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Text = tostring(v), TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, Size = UDim2.new(1, 0, 0, 24) }, list)
             corner(opt, 5)
+            opt.MouseEnter:Connect(function() tween(opt, 0.1, { BackgroundColor3 = COL.cardHover, TextColor3 = COL.text }) end)
+            opt.MouseLeave:Connect(function() tween(opt, 0.1, { BackgroundColor3 = COL.panel, TextColor3 = COL.muted }) end)
             opt.MouseButton1Click:Connect(function()
                 set(key, v); btn.Text = tostring(v); open = false
-                tween(r, 0.2, { Size = UDim2.new(1, 0, 0, 34) })
+                tween(r, 0.22, { Size = UDim2.new(1, 0, 0, 36) })
+                tween(chev, 0.2, { Rotation = 0 })
             end)
         end
         btn.MouseButton1Click:Connect(function()
             open = not open
-            tween(r, 0.2, { Size = UDim2.new(1, 0, 0, open and (34 + #values * 26 + 6) or 34) })
+            tween(r, 0.22, { Size = UDim2.new(1, 0, 0, open and (36 + #values * 26 + 8) or 36) })
+            tween(chev, 0.2, { Rotation = open and 180 or 0 })
         end)
     end
     local function colorRow()
-        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 34) }, right)
-        corner(r, 8); stroke(r, COL.line, 1, 0.4)
-        new("TextLabel", { BackgroundTransparency = 1, Text = "Color", TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.4, 0, 1, 0) }, r)
+        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 36) }, right)
+        corner(r, 9); stroke(r, COL.line, 1, 0.4); hoverable(r)
+        new("TextLabel", { BackgroundTransparency = 1, Text = "Color", TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.4, 0, 1, 0) }, r)
         local sw = { Color3.fromRGB(178, 148, 255), Color3.fromRGB(139, 92, 246), Color3.fromRGB(236, 72, 153), Color3.fromRGB(64, 156, 255), Color3.fromRGB(52, 211, 153), Color3.fromRGB(255, 176, 32) }
-        for i, c in ipairs(sw) do
-            local s = new("TextButton", { Text = "", BackgroundColor3 = c, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8 - (i - 1) * 24, 0.5, 0), Size = UDim2.fromOffset(18, 18) }, r)
-            corner(s, 5)
-            s.MouseButton1Click:Connect(function() set("Color", c) end)
+        local rings = {}
+        local function mark()
+            for c, ring in pairs(rings) do ring.Transparency = (live.Color == c) and 0 or 1 end
         end
+        for i, c in ipairs(sw) do
+            local s = new("TextButton", { Text = "", BackgroundColor3 = c, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10 - (i - 1) * 26, 0.5, 0), Size = UDim2.fromOffset(20, 20) }, r)
+            corner(s, 6)
+            rings[c] = stroke(s, COL.text, 1.5, 1)
+            s.MouseButton1Click:Connect(function() set("Color", c); mark() end)
+        end
+        mark()
     end
 
     section("GENERAL")
@@ -934,11 +1017,11 @@ function Library:CreateGui(espObject)
     toggle("Distance", "ShowDistance")
     slider("Max distance", "MaxDistance", 50, 2000, function(v) return tostring(v) end)
 
-    -- enabled pill
     local function paintEnabled()
         local on = live.Enabled == true
-        tween(enabledPill, 0.15, { BackgroundColor3 = on and accent or COL.line })
-        tween(enabledKnob, 0.15, { Position = on and UDim2.fromOffset(26, 2) or UDim2.fromOffset(2, 2) })
+        tween(enabledPill, 0.16, { BackgroundColor3 = on and accent or COL.line })
+        tween(enabledKnob, 0.16, { Position = on and UDim2.fromOffset(26, 2) or UDim2.fromOffset(2, 2) })
+        enabledStroke.Transparency = on and 0.3 or 1
     end
     paintEnabled()
     enabledPill.MouseButton1Click:Connect(function()
@@ -948,7 +1031,6 @@ function Library:CreateGui(espObject)
     end)
     closeBtn.MouseButton1Click:Connect(function() root.Visible = false end)
 
-    -- drag
     local drag, ds, sp = false, nil, nil
     header.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -956,36 +1038,37 @@ function Library:CreateGui(espObject)
             i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then drag = false end end)
         end
     end)
-    table.insert(self._guiConns, UIS.InputChanged:Connect(function(i)
+    table.insert(conns, UIS.InputChanged:Connect(function(i)
         if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
             local d = i.Position - ds
             root.Position = UDim2.fromOffset(sp.X.Offset + d.X, sp.Y.Offset + d.Y)
         end
     end))
 
-    -- keybind + mobile
-    table.insert(self._guiConns, UIS.InputBegan:Connect(function(i, gp)
+    table.insert(conns, UIS.InputBegan:Connect(function(i, gp)
         if gp then return end
         if i.KeyCode == GUI_DEFAULTS.GuiToggleKey then root.Visible = not root.Visible end
     end))
     if GUI_DEFAULTS.GuiMobileButton and isTouch then
-        local fab = new("TextButton", { Text = "", BackgroundColor3 = COL.panel, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -16, 1, -16), Size = UDim2.fromOffset(48, 48), ZIndex = 50 }, screen)
-        corner(fab, 24); stroke(fab, accent, 1.5, 0.2)
-        makeIcon(fab, "eye", 20, accent, UDim2.fromOffset(14, 14))
+        local fab = new("TextButton", { Text = "", BackgroundColor3 = COL.panel, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -16, 1, -16), Size = UDim2.fromOffset(50, 50), ZIndex = 50 }, screen)
+        corner(fab, 25); stroke(fab, accent, 1.5, 0.2)
+        makeIcon(fab, "eye", 20, accent, UDim2.fromOffset(15, 15))
         fab.MouseButton1Click:Connect(function() root.Visible = not root.Visible end)
     end
 
-    -- auto scale
+    local baseScale = 1
     local function applyScale()
         local cam = Workspace.CurrentCamera
         local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-        local base = GUI_DEFAULTS.GuiScale * (isTouch and 0.8 or 1)
-        if GUI_DEFAULTS.GuiAutoScale then base = base * math.clamp(math.min(vp.X * 0.94 / 560, vp.Y * 0.85 / 400), 0.5, 1) end
-        scaleObj.Scale = base
+        baseScale = GUI_DEFAULTS.GuiScale * (isTouch and 0.8 or 1)
+        if GUI_DEFAULTS.GuiAutoScale then baseScale = baseScale * math.clamp(math.min(vp.X * 0.94 / 560, vp.Y * 0.85 / 410), 0.5, 1) end
+        scaleObj.Scale = baseScale
     end
     applyScale()
+    scaleObj.Scale = baseScale * 0.9
+    tween(scaleObj, 0.35, { Scale = baseScale }, Enum.EasingStyle.Back)
     local cam = Workspace.CurrentCamera
-    if cam then table.insert(self._guiConns, cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyScale)) end
+    if cam then table.insert(conns, cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyScale)) end
 
     apply()
     return screen
