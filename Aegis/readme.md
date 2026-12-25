@@ -23,7 +23,7 @@ Aegis consolidates client-side hardening into one organized library: memory tele
 As of **1.3.0** it is also the **bootstrap layer**. Aegis exposes its own `cloneref` service cache, a never-throwing safe loader, a hidden GUI container, and the raw executor primitives — so your script does not need its own `safeloadstring`, its own service wrapper, or its own `gethui` resolution.
 
 ```lua
-local Aegis = loadstring(game:HttpGet("https://your-host/aegis.lua"))()
+local Aegis = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Aegis/aegis.lua"))()
 local Library = Aegis.safeloadstring("https://your-host/Library.lua")
 
 local Services = Aegis.Services
@@ -498,7 +498,7 @@ Aegis.CreateSettings({ AcNeutralize = true, AcMinScore = 3 })
 ### 11. Loading another library through Aegis
 
 ```lua
-local Cortex, err = Aegis.safeloadstring("https://your-host/Cortex.lua")
+local Cortex, err = Aegis.safeloadstring("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Cortex/cortex.lua")
 if not Cortex then
     statusLabel.Text = "load failed: " .. tostring(err)
     return
