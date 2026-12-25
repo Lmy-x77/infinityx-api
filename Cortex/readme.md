@@ -145,13 +145,7 @@ If the `Drawing` API is unavailable, Cortex degrades gracefully: Drawing-based l
 ### Hosted Load
 
 ```lua
-local Cortex = loadstring(game:HttpGet("https://your-host.dev/Cortex.lua"))()
-```
-
-Versioned:
-
-```lua
-local Cortex = loadstring(game:HttpGet("https://your-host.dev/cortex/1.1.0/Cortex.lua"))()
+local Cortex = loadstring(game:HttpGet("https://raw.githubusercontent.com/Lmy-x77/infinityx-api/refs/heads/main/Cortex/cortex.lua"))()
 ```
 
 ### Local Load
