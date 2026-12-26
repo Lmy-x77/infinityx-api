@@ -1,13 +1,12 @@
 -- Aegis | exploit security / anti-detection library + secure bootstrap
--- CreateSettings(config) -> safeloadstring/Services -> Set/Get -> Stats -> Unload
+-- CreateSettings(config) -> SaveSettings/LoadSettings -> safeloadstring/Services -> Unload
 
-local Aegis = { Version = "1.3.0" }
+local Aegis = { Version = "1.4.0" }
 
 local genv = (getgenv and getgenv()) or shared
 if genv.Aegis and genv.Aegis.Unload then pcall(genv.Aegis.Unload) end
 
 --============================ RAW PRIMITIVES ===================--
--- capturados antes de qualquer shield instalar
 
 local rawLoadstring   = loadstring
 local rawRequest      = request or (syn and syn.request) or (http and http.request) or http_request
@@ -22,10 +21,7 @@ local cloneref = missing("function", cloneref, function(...) return ... end)
 local Services = setmetatable({}, {
     __index = function(self, name)
         local ok, cache = pcall(function() return cloneref(game:GetService(name)) end)
-        if ok and cache then
-            rawset(self, name, cache)
-            return cache
-        end
+        if ok and cache then rawset(self, name, cache); return cache end
         return nil
     end
 })
@@ -37,6 +33,7 @@ local CoreGui         = Services.CoreGui
 local LogService      = Services.LogService
 local ScriptContext   = Services.ScriptContext
 local Players         = Services.Players
+local HttpService     = Services.HttpService
 local LocalPlayer     = Players.LocalPlayer
 
 local hookfunction      = rawHookfunction
@@ -62,6 +59,7 @@ local function protectGui(gui)
 end
 
 local canHook = type(hookfunction) == "function" and type(hookmetamethod) == "function"
+local rng = Random.new()
 
 local function pack(...) return select("#", ...), { ... } end
 local function unpackn(t, n) return table.unpack(t, 1, n) end
@@ -89,9 +87,7 @@ local function safeloadstring(source, opts)
     opts = opts or {}
 
     local body, err
-    local isUrl = string.find(source, "^https?://") ~= nil
-
-    if isUrl then
+    if string.find(source, "^https?://") ~= nil then
         for attempt = 1, (opts.Retries or 2) do
             body, err = fetch(source)
             if body then break end
@@ -104,39 +100,38 @@ local function safeloadstring(source, opts)
 
     local chunk, cerr = rawLoadstring(body, opts.ChunkName or "@aegis.safeload")
     if not chunk then return nil, cerr end
-
     if opts.UseGenv and setfenv then pcall(setfenv, chunk, genv) end
 
     local ok, result = pcall(chunk)
     if not ok then return nil, result end
     if result == nil then return nil, "chunk returned nil" end
-
     return result
 end
 
---============================ DEFAULTS ========================--
+--============================ SCHEMA ===========================--
+-- defaults = schema de tipo + valor de parâmetro. Toggles ausentes = OFF (opt-in).
 
 local defaults = {
-    KickShield       = false,
-    GcSpoof          = false,
+    KickShield       = true,
+    GcSpoof          = true,
     GcAmplitude      = 200,
-    StatsSpoof       = false,
+    StatsSpoof       = true,
     StatsJitter      = 10,
-    PreloadShield    = false,
-    TextBoxShield    = false,
-    ProxyShield      = false,
-    HookShield       = false,
-    GcFilter         = false,
-    OutputShield     = false,
-    LogShield        = false,
-    RemoteShield     = false,
-    FpsReportShield  = false,
+    PreloadShield    = true,
+    TextBoxShield    = true,
+    ProxyShield      = true,
+    HookShield       = true,
+    GcFilter         = true,
+    OutputShield     = true,
+    LogShield        = true,
+    RemoteShield     = true,
+    FpsReportShield  = true,
     IndexShield      = false,
     IndexSpoofs      = {},
 
     AcNeutralize     = false,
     AcMinScore       = 2,
-    AcRescan         = false,
+    AcRescan         = true,
     AcRescanInterval = 4,
     AcRescanDuration = 60,
     AcScanBatch      = 250,
@@ -144,6 +139,45 @@ local defaults = {
 
     RemotePatterns   = { "detect", "check", "ban", "anticheat", "skidevent", "report" },
 }
+
+-- parâmetros auxiliares: só preenchidos se o escudo pai estiver ligado
+local auxParent = {
+    GcAmplitude      = "GcSpoof",
+    StatsJitter      = "StatsSpoof",
+    RemotePatterns   = "RemoteShield",
+    IndexSpoofs      = "IndexShield",
+    AcMinScore       = "AcNeutralize",
+    AcRescan         = "AcNeutralize",
+    AcRescanInterval = "AcNeutralize",
+    AcRescanDuration = "AcNeutralize",
+    AcScanBatch      = "AcNeutralize",
+    AcClearLogs      = "AcNeutralize",
+}
+
+local function copyTable(t)
+    local r = {}
+    for k, v in pairs(t) do
+        r[k] = type(v) == "table" and copyTable(v) or v
+    end
+    return r
+end
+
+local function resolve(user)
+    local out = {}
+    for key, def in pairs(defaults) do
+        if user[key] ~= nil then
+            out[key] = user[key]
+        elseif type(def) == "boolean" then
+            out[key] = false
+        end
+    end
+    for key, parent in pairs(auxParent) do
+        if out[key] == nil and out[parent] == true then
+            out[key] = copyTable(defaults[key])
+        end
+    end
+    return out
+end
 
 --============================ STATE ===========================--
 
@@ -163,7 +197,7 @@ local function hookFn(target, repl)
 end
 
 local function matchesPattern(str, patterns)
-    if typeof(str) ~= "string" then return false end
+    if typeof(str) ~= "string" or not patterns then return false end
     local low = string.lower(str)
     for i = 1, #patterns do
         if string.find(low, string.lower(patterns[i]), 1, true) then return true end
@@ -187,8 +221,8 @@ local function installSpoof()
     if cfg.GcSpoof and canHook and getrenv then
         pcall(function()
             local renv = getrenv()
-            gcBase = (renv.gcinfo() or 0) + cfg.GcAmplitude
-            gcAmp = cfg.GcAmplitude
+            gcBase = (renv.gcinfo() or 0) + (cfg.GcAmplitude or 200)
+            gcAmp = cfg.GcAmplitude or 200
 
             hookFn(renv.gcinfo, newcclosure(function()
                 stats.Spoofed += 1
@@ -197,12 +231,11 @@ local function installSpoof()
 
             local oldCollect
             oldCollect = hookfunction(renv.collectgarbage, newcclosure(function(arg, ...)
-                local n, args = pack(...)
                 if arg == "count" then
                     stats.Spoofed += 1
                     return gcReturn()
                 end
-                return oldCollect(arg, unpackn(args, n))
+                return oldCollect(arg, ...)
             end))
             addRestore(function() pcall(hookfunction, renv.collectgarbage, oldCollect) end)
 
@@ -216,7 +249,7 @@ local function installSpoof()
                 while running do
                     task.wait(math.random(10, 100) / 100)
                     if not running then break end
-                    gcAmp = math.random(cfg.GcAmplitude - 200, cfg.GcAmplitude + 200)
+                    gcAmp = math.random((cfg.GcAmplitude or 200) - 200, (cfg.GcAmplitude or 200) + 200)
                 end
             end)
         end)
@@ -225,8 +258,8 @@ local function installSpoof()
     if cfg.StatsSpoof then
         pcall(function() memBase = Stats:GetTotalMemoryUsageMb() end)
         addConn(RunService.Stepped:Connect(function()
-            local rng = Random.new()
-            memJitter = rng:NextNumber(-cfg.StatsJitter, cfg.StatsJitter)
+            local j = cfg.StatsJitter or 10
+            memJitter = rng:NextNumber(-j, j)
             tagJitter = rng:NextNumber(-0.1, 0.1)
         end))
 
@@ -234,12 +267,11 @@ local function installSpoof()
             pcall(function()
                 local o1
                 o1 = hookfunction(Stats.GetTotalMemoryUsageMb, newcclosure(function(self, ...)
-                    local n, args = pack(...)
                     if not checkcaller() and typeof(self) == "Instance" and self.ClassName == "Stats" then
                         stats.Spoofed += 1
                         return memReturn()
                     end
-                    return o1(self, unpackn(args, n))
+                    return o1(self, ...)
                 end))
                 addRestore(function() pcall(hookfunction, Stats.GetTotalMemoryUsageMb, o1) end)
             end)
@@ -247,17 +279,16 @@ local function installSpoof()
             pcall(function()
                 local o2
                 o2 = hookfunction(Stats.GetMemoryUsageMbForTag, newcclosure(function(self, ...)
-                    local n, args = pack(...)
                     if not checkcaller() and typeof(self) == "Instance" and self.ClassName == "Stats" then
-                        local tag = args[1]
+                        local tag = select(1, ...)
                         if tagBase[tag] == nil then
-                            local ok, val = pcall(o2, self, unpackn(args, n))
+                            local ok, val = pcall(o2, self, ...)
                             tagBase[tag] = ok and val or 0
                         end
                         stats.Spoofed += 1
                         return (tagBase[tag] or 0) + tagJitter
                     end
-                    return o2(self, unpackn(args, n))
+                    return o2(self, ...)
                 end))
                 addRestore(function() pcall(hookfunction, Stats.GetMemoryUsageMbForTag, o2) end)
             end)
@@ -442,8 +473,7 @@ local function installProxyShield()
         local renv = getrenv()
         local old
         old = hookfunction(renv.newproxy, newcclosure(function(...)
-            local n, args = pack(...)
-            local p = old(unpackn(args, n))
+            local p = old(...)
             proxyKeep[#proxyKeep + 1] = p
             return p
         end))
@@ -490,12 +520,14 @@ local function acScan()
     local ok, gc = pcall(getgc, true)
     if not ok or type(gc) ~= "table" then return end
     local detector
+    local minScore = cfg.AcMinScore or 2
+    local batch = cfg.AcScanBatch or 250
 
     for i = 1, #gc do
         local v = gc[i]
         if typeof(v) == "table" then
             pcall(function()
-                if acScore(v) < cfg.AcMinScore then return end
+                if acScore(v) < minScore then return end
 
                 noop(rawget(v, "Detected"), false)
                 if typeof(rawget(v, "Variables")) == "table" then
@@ -539,7 +571,7 @@ local function acScan()
                 end
             end)
         end
-        if i % cfg.AcScanBatch == 0 then task.wait() end
+        if i % batch == 0 then task.wait() end
     end
 
     if detector then noop(detector, false) end
@@ -550,9 +582,9 @@ local function installAcNeutralize()
     task.spawn(function()
         acScan()
         if cfg.AcRescan then
-            local deadline = os.clock() + cfg.AcRescanDuration
+            local deadline = os.clock() + (cfg.AcRescanDuration or 60)
             while running and os.clock() < deadline do
-                task.wait(cfg.AcRescanInterval)
+                task.wait(cfg.AcRescanInterval or 4)
                 if not running then break end
                 acScan()
             end
@@ -564,79 +596,88 @@ end
 
 local namecallOld, indexOld
 
+local function needsNamecall()
+    return cfg.KickShield or cfg.StatsSpoof or cfg.PreloadShield
+        or cfg.TextBoxShield or cfg.RemoteShield or cfg.FpsReportShield
+end
+
 local function installMetamethods()
     if not canHook then return end
-    if cfg.PreloadShield then buildAssetTables() end
 
-    namecallOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        local n, args = pack(...)
-        local method = getnamecallmethod()
+    if needsNamecall() then
+        if cfg.PreloadShield then buildAssetTables() end
 
-        if not checkcaller() and typeof(self) == "Instance" then
-            local cls = self.ClassName
+        namecallOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            if not checkcaller() and typeof(self) == "Instance" then
+                local method = getnamecallmethod()
+                local cls = self.ClassName
 
-            if cfg.KickShield and cls == "Player" and (method == "Kick" or method == "kick") then
-                if self.UserId == LocalPlayer.UserId then
-                    stats.Blocked += 1
-                    return nil
-                end
-            end
-
-            if cfg.StatsSpoof and cls == "Stats" then
-                if method == "GetTotalMemoryUsageMb" or method == "getTotalMemoryUsageMb" then
-                    stats.Spoofed += 1
-                    return memReturn()
-                end
-                if method == "GetMemoryUsageMbForTag" or method == "getMemoryUsageMbForTag" then
-                    local tag = args[1]
-                    if tagBase[tag] == nil then
-                        local ok, val = pcall(namecallOld, self, unpackn(args, n))
-                        tagBase[tag] = ok and val or 0
+                if cfg.KickShield and cls == "Player" and (method == "Kick" or method == "kick") then
+                    if self.UserId == LocalPlayer.UserId then
+                        stats.Blocked += 1
+                        return nil
                     end
-                    stats.Spoofed += 1
-                    return (tagBase[tag] or 0) + tagJitter
+                end
+
+                if cfg.StatsSpoof and cls == "Stats" then
+                    if method == "GetTotalMemoryUsageMb" or method == "getTotalMemoryUsageMb" then
+                        stats.Spoofed += 1
+                        return memReturn()
+                    end
+                    if method == "GetMemoryUsageMbForTag" or method == "getMemoryUsageMbForTag" then
+                        local tag = select(1, ...)
+                        if tagBase[tag] == nil then
+                            local ok, val = pcall(namecallOld, self, ...)
+                            tagBase[tag] = ok and val or 0
+                        end
+                        stats.Spoofed += 1
+                        return (tagBase[tag] or 0) + tagJitter
+                    end
+                end
+
+                if cfg.PreloadShield and cls == "ContentProvider" and (method == "PreloadAsync" or method == "preloadAsync") then
+                    local n, args = pack(...)
+                    args[1] = swapList(args[1])
+                    return namecallOld(self, unpackn(args, n))
+                end
+
+                if cfg.TextBoxShield and cls == "UserInputService" and method == "GetFocusedTextBox" then
+                    local tb = namecallOld(self)
+                    if tb and typeof(tb) == "Instance" and tb:IsDescendantOf(HiddenContainer) then
+                        stats.Blocked += 1
+                        return nil
+                    end
+                    return tb
+                end
+
+                if method == "FireServer" or method == "fireServer" then
+                    local first = select(1, ...)
+                    if cfg.FpsReportShield and first == "ReportPhysicsFPS" then
+                        stats.Blocked += 1
+                        return nil
+                    end
+                    if cfg.RemoteShield and matchesPattern(tostring(self), cfg.RemotePatterns) then
+                        stats.Blocked += 1
+                        return nil
+                    end
                 end
             end
 
-            if cfg.PreloadShield and cls == "ContentProvider" and (method == "PreloadAsync" or method == "preloadAsync") then
-                args[1] = swapList(args[1])
-                return namecallOld(self, unpackn(args, n))
-            end
-
-            if cfg.TextBoxShield and cls == "UserInputService" and method == "GetFocusedTextBox" then
-                local tb = namecallOld(self, unpackn(args, n))
-                if tb and typeof(tb) == "Instance" and tb:IsDescendantOf(HiddenContainer) then
-                    stats.Blocked += 1
-                    return nil
-                end
-                return tb
-            end
-
-            if method == "FireServer" or method == "fireServer" then
-                if cfg.FpsReportShield and args[1] == "ReportPhysicsFPS" then
-                    stats.Blocked += 1
-                    return nil
-                end
-                if cfg.RemoteShield and matchesPattern(tostring(self), cfg.RemotePatterns) then
-                    stats.Blocked += 1
-                    return nil
-                end
-            end
-        end
-
-        return namecallOld(self, unpackn(args, n))
-    end))
-    addRestore(function() pcall(hookmetamethod, game, "__namecall", namecallOld) end)
+            return namecallOld(self, ...)
+        end))
+        addRestore(function() pcall(hookmetamethod, game, "__namecall", namecallOld) end)
+    end
 
     if cfg.PreloadShield then
         pcall(function()
             local o
             o = hookfunction(ContentProvider.PreloadAsync, newcclosure(function(a, ...)
-                local n, args = pack(...)
                 if not checkcaller() and typeof(a) == "Instance" and a.ClassName == "ContentProvider" then
+                    local n, args = pack(...)
                     args[1] = swapList(args[1])
+                    return o(a, unpackn(args, n))
                 end
-                return o(a, unpackn(args, n))
+                return o(a, ...)
             end))
             addRestore(function() pcall(hookfunction, ContentProvider.PreloadAsync, o) end)
         end)
@@ -644,7 +685,7 @@ local function installMetamethods()
 
     if cfg.IndexShield then
         indexOld = hookmetamethod(game, "__index", newcclosure(function(self, idx)
-            if not checkcaller() and cfg.IndexShield and typeof(self) == "Instance" then
+            if not checkcaller() and typeof(self) == "Instance" then
                 local m = cfg.IndexSpoofs[self.ClassName]
                 if m and m[idx] ~= nil then
                     stats.Spoofed += 1
@@ -698,9 +739,9 @@ Aegis.safeload        = safeloadstring
 Aegis.fetch           = fetch
 
 Aegis.Raw = {
-    loadstring    = rawLoadstring,
-    request       = rawRequest,
-    hookfunction  = rawHookfunction,
+    loadstring     = rawLoadstring,
+    request        = rawRequest,
+    hookfunction   = rawHookfunction,
     hookmetamethod = rawHookmeta,
 }
 
@@ -709,8 +750,7 @@ Aegis.Raw = {
 function Aegis.CreateSettings(user)
     if running then Unload() end
     if type(user) ~= "table" then user = {} end
-    for k, v in pairs(defaults) do if user[k] == nil then user[k] = v end end
-    cfg = user
+    cfg = resolve(user)
     start()
     return Aegis
 end
@@ -722,6 +762,7 @@ function Aegis.Set(key, value)
 end
 
 function Aegis.Get(key) return cfg[key] end
+function Aegis.GetSettings() return copyTable(cfg) end
 
 function Aegis.Rescan()
     if running then task.spawn(acScan) end
@@ -729,6 +770,7 @@ function Aegis.Rescan()
 end
 
 function Aegis.AddIndexSpoof(className, prop, value)
+    cfg.IndexSpoofs = cfg.IndexSpoofs or {}
     cfg.IndexSpoofs[className] = cfg.IndexSpoofs[className] or {}
     cfg.IndexSpoofs[className][prop] = value
     cfg.IndexShield = true
@@ -745,6 +787,106 @@ function Aegis.Stats()
 end
 
 Aegis.Unload = Unload
+
+--============================ CONFIG PERSISTENCE ===============--
+
+local ConfigFolder = "Aegis/Configs"
+
+local function hasFS()
+    return type(writefile) == "function"
+        and type(readfile) == "function"
+        and type(makefolder) == "function"
+        and type(isfolder) == "function"
+end
+
+local function ensureFolder()
+    if not isfolder("Aegis") then pcall(makefolder, "Aegis") end
+    if not isfolder(ConfigFolder) then pcall(makefolder, ConfigFolder) end
+end
+
+local function sanitize(name)
+    if type(name) ~= "string" or #name == 0 then return nil end
+    return (string.gsub(name, "[^%w_%-]", "_"))
+end
+
+local function configPath(name)
+    local s = sanitize(name)
+    if not s then return nil end
+    return ConfigFolder .. "/" .. s .. ".json"
+end
+
+function Aegis.SaveSettings(name)
+    if not hasFS() then return false, "file functions unavailable" end
+    local path = configPath(name)
+    if not path then return false, "invalid name" end
+    if not running then return false, "no active settings" end
+    ensureFolder()
+    local ok, json = pcall(function() return HttpService:JSONEncode(cfg) end)
+    if not ok or type(json) ~= "string" then return false, "encode failed" end
+    local wok, werr = pcall(writefile, path, json)
+    if not wok then return false, werr end
+    return true
+end
+
+function Aegis.LoadSettings(name)
+    if not hasFS() then return false, "file functions unavailable" end
+    local path = configPath(name)
+    if not path then return false, "invalid name" end
+    if not isfile(path) then return false, "config not found" end
+    local rok, content = pcall(readfile, path)
+    if not rok or type(content) ~= "string" then return false, "read failed" end
+    local dok, data = pcall(function() return HttpService:JSONDecode(content) end)
+    if not dok or type(data) ~= "table" then return false, "decode failed" end
+    Aegis.CreateSettings(data)
+    return true
+end
+
+function Aegis.HasSettings(name)
+    if not hasFS() or not isfile then return false end
+    local path = configPath(name)
+    return path ~= nil and isfile(path)
+end
+
+function Aegis.DeleteSettings(name)
+    if not hasFS() or not delfile then return false, "file functions unavailable" end
+    local path = configPath(name)
+    if not path then return false, "invalid name" end
+    if not isfile(path) then return false, "config not found" end
+    local ok, err = pcall(delfile, path)
+    if not ok then return false, err end
+    return true
+end
+
+function Aegis.ListSettings()
+    if not hasFS() or not listfiles then return {} end
+    if not isfolder(ConfigFolder) then return {} end
+    local ok, files = pcall(listfiles, ConfigFolder)
+    if not ok or type(files) ~= "table" then return {} end
+    local out = {}
+    for _, f in ipairs(files) do
+        local n = string.match(f, "([^/\\]+)%.json$")
+        if n then out[#out + 1] = n end
+    end
+    return out
+end
+
+function Aegis.ExportSettings()
+    if not running then return nil, "no active settings" end
+    local ok, json = pcall(function() return HttpService:JSONEncode(cfg) end)
+    if not ok then return nil, "encode failed" end
+    return json
+end
+
+function Aegis.ImportSettings(json)
+    if type(json) ~= "string" then return false, "invalid json" end
+    local ok, data = pcall(function() return HttpService:JSONDecode(json) end)
+    if not ok or type(data) ~= "table" then return false, "decode failed" end
+    Aegis.CreateSettings(data)
+    return true
+end
+
+Aegis.ConfigFolder = ConfigFolder
+function Aegis.GetConfigPath(name) return configPath(name) end
 
 genv.Aegis = Aegis
 
