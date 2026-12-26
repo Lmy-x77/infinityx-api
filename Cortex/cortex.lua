@@ -57,7 +57,7 @@ local DEFAULTS = {
 }
 
 local GUI_DEFAULTS = {
-  ShowGui = true, GuiToggleKey = Enum.KeyCode.Insert, GuiAccent = Color3.fromRGB(178, 148, 255),
+  ShowGui = true, GuiToggleKey = Enum.KeyCode.Insert, GuiAccent = Color3.fromRGB(170, 140, 220),
   GuiScale = 1, GuiAutoScale = true, GuiMobileButton = true,
 }
 
@@ -604,10 +604,12 @@ end
 --============================ THEME / ICONS ===================--
 
 local COL = {
-  bg = Color3.fromRGB(12, 13, 18), panel = Color3.fromRGB(17, 19, 26), card = Color3.fromRGB(23, 25, 33),
-  cardHover = Color3.fromRGB(31, 34, 44), line = Color3.fromRGB(43, 47, 61),
-  text = Color3.fromRGB(235, 237, 244), muted = Color3.fromRGB(145, 150, 165),
+  bg = Color3.fromRGB(9, 9, 11), panel = Color3.fromRGB(11, 11, 13), group = Color3.fromRGB(14, 14, 17),
+  card = Color3.fromRGB(20, 20, 24), cardHover = Color3.fromRGB(30, 30, 36), line = Color3.fromRGB(45, 45, 55),
+  text = Color3.fromRGB(235, 235, 255), muted = Color3.fromRGB(145, 142, 165), dark = Color3.fromRGB(5, 5, 8),
 }
+local UI_FONT = Font.fromEnum(Enum.Font.Code)
+local UI_BOLD = Font.fromEnum(Enum.Font.GothamBold)
 local FALLBACK = { ["eye"] = "◉", ["x"] = "✕", ["rotate-ccw"] = "⟳", ["chevron-down"] = "▾" }
 local Nebula, iconCache = nil, {}
 local function loadIcons()
@@ -627,6 +629,9 @@ end
 local function new(class, props, parent)
   local o = Instance.new(class)
   for k, v in pairs(props) do o[k] = v end
+  if o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then
+    o.FontFace = (props.Font == Enum.Font.GothamBold) and UI_BOLD or UI_FONT
+  end
   if parent then o.Parent = parent end
   return o
 end
@@ -702,8 +707,8 @@ local function buildPreview(parent, getOptions, accent, conns, previewSettings)
     Soft = { Ambient = Color3.fromRGB(175, 175, 190), LightColor = Color3.fromRGB(230, 230, 255), Direction = Vector3.new(-0.2, -1, -0.4) },
     Contrast = { Ambient = Color3.fromRGB(65, 65, 85), LightColor = Color3.fromRGB(255, 255, 255), Direction = Vector3.new(-0.8, -0.7, -0.4) },
   }
-  local holder = new("Frame", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 340), ClipsDescendants = true }, parent)
-  corner(holder, 11); stroke(holder, COL.line, 1, 0.2)
+  local holder = new("Frame", { BackgroundColor3 = COL.group, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), ClipsDescendants = true }, parent)
+  corner(holder, 10); stroke(holder, COL.line, 1, 0)
   local top = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 36), ZIndex = 4 }, holder)
   new("TextLabel", { BackgroundTransparency = 1, Text = "CHARACTER PREVIEW", TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.65, 0, 1, 0), ZIndex = 5 }, top)
   local liveBadge = new("Frame", { BackgroundColor3 = Color3.fromRGB(25, 48, 37), BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(48, 19), ZIndex = 5 }, top)
@@ -762,13 +767,14 @@ local function buildPreview(parent, getOptions, accent, conns, previewSettings)
     CanCollide = false, CastShadow = false, Material = Enum.Material.SmoothPlastic,
     Color = accent, Transparency = 0.65
   }, world)
-  local previewHighlight = Instance.new("Highlight")
-  previewHighlight.Name = "CortexPreviewHighlight"; previewHighlight.Adornee = rig
-  previewHighlight.Enabled = false; previewHighlight.Parent = world
+
+  local baseColors = {}
+  for _, p in ipairs(rigParts) do baseColors[p] = p.Color end
 
   local overlay = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 36), Size = UDim2.new(1, 0, 1, -64), ZIndex = 5 }, holder)
   local pool = guiLinePool(overlay, 80, accent)
-  local title = new("TextLabel", { BackgroundTransparency = 1, Text = "Preview", TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 13, Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 8), ZIndex = 7, TextStrokeTransparency = 1 }, overlay)
+  local title = new("TextLabel", { BackgroundColor3 = COL.dark, BackgroundTransparency = 0.25, BorderSizePixel = 0, Text = "Preview", TextColor3 = COL.text, TextSize = 13, AutomaticSize = Enum.AutomaticSize.X, AnchorPoint = Vector2.new(0.5, 0), Size = UDim2.fromOffset(0, 20), Position = UDim2.fromOffset(0, 8), ZIndex = 7 }, overlay)
+  corner(title, 6); new("UIPadding", { PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }, title)
   local bottom = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(1, 0, 0, 28), ZIndex = 10 }, holder)
   new("TextLabel", { BackgroundTransparency = 1, Text = isTouch and "DRAG TO ORBIT  ·  PINCH / ZOOM" or "DRAG TO ORBIT  ·  SCROLL TO ZOOM", TextColor3 = COL.muted, Font = Enum.Font.GothamMedium, TextSize = 9, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 1, 0), TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 11 }, bottom)
   local surface = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 36), Size = UDim2.new(1, 0, 1, -64), Active = true, ZIndex = 8 }, holder)
@@ -836,12 +842,12 @@ local function buildPreview(parent, getOptions, accent, conns, previewSettings)
     local o = getOptions()
     local color = o.Color
     if o.Rainbow then color = Color3.fromHSV((os.clock() * 0.12) % 1, 0.65, 1) end
-    previewHighlight.Enabled = o.Highlight == true
-    previewHighlight.FillColor = o.FillColor or color
-    previewHighlight.OutlineColor = o.OutlineColor or color
-    previewHighlight.FillTransparency = o.FillTransparency or 0.82
-    previewHighlight.OutlineTransparency = o.OutlineTransparency or 0
-    previewHighlight.DepthMode = o.DepthMode or Enum.HighlightDepthMode.AlwaysOnTop
+    local fillMix = (1 - math.clamp(o.FillTransparency or 0.82, 0, 1)) * 0.9
+    local fillColor = o.FillColor or color
+    for p, base in pairs(baseColors) do
+      local goal = o.Highlight == true and base:Lerp(fillColor, fillMix) or base
+      if p.Color ~= goal then p.Color = goal end
+    end
     local f, s = getBounds(rig, rigParts)
     pool.Begin()
     if f and s then
@@ -892,8 +898,11 @@ local function buildPreview(parent, getOptions, accent, conns, previewSettings)
         end
         if o.HealthBar then
           local x = mnX - 5
-          pool.Draw(Vector2.new(x, mnY), Vector2.new(x, mxY), Color3.fromRGB(20, 20, 24), 3, 1)
-          pool.Draw(Vector2.new(x, mnY + (mxY - mnY) * 0.25), Vector2.new(x, mxY), Color3.fromRGB(120, 255, 140), 2, 1)
+          local hp = 0.65 + 0.3 * math.sin(os.clock() * 0.9)
+          local hpColor = Color3.fromRGB(255, 80, 80):Lerp(Color3.fromRGB(120, 255, 140), hp)
+          local hbt = math.max(1, o.HealthBarThickness or 2)
+          pool.Draw(Vector2.new(x, mnY), Vector2.new(x, mxY), Color3.fromRGB(20, 20, 24), hbt + 1, 1)
+          pool.Draw(Vector2.new(x, mxY - (mxY - mnY) * hp), Vector2.new(x, mxY), hpColor, hbt, 1)
         end
         title.Visible = o.Title == true
         title.TextColor3 = o.TitleColor or COL.text
@@ -903,7 +912,7 @@ local function buildPreview(parent, getOptions, accent, conns, previewSettings)
         txt = tostring(o.TitlePrefix or "") .. tostring(txt) .. tostring(o.TitleSuffix or "")
         if o.ShowDistance then txt = txt .. "  [42 " .. (o.DistanceUnit or "studs") .. "]" end
         title.Text = txt
-        title.Position = UDim2.fromOffset(0, math.max(2, mnY - (o.TitleOffset or 5) - 18))
+        title.Position = UDim2.fromOffset((mnX + mxX) * 0.5, math.max(2, mnY - (o.TitleOffset or 5) - 22))
       else
         title.Visible = false
       end
@@ -931,37 +940,57 @@ function Library:CreateGui(espObject)
   screen.Parent = HiddenContainer
   self._gui = screen
 
-  local root = new("Frame", { BackgroundColor3 = COL.bg, BorderSizePixel = 0, Position = UDim2.fromOffset(24, 60), Size = UDim2.fromOffset(720, 520), BackgroundTransparency = 0.02 }, screen)
-  corner(root, 12); stroke(root, COL.line, 1, 0.25)
-  new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(17, 18, 25), Color3.fromRGB(11, 12, 18)), Rotation = 90 }, root)
+  local root = new("Frame", { BackgroundColor3 = COL.bg, BorderSizePixel = 0, Position = UDim2.fromOffset(24, 60), Size = UDim2.fromOffset(720, 520), ClipsDescendants = true }, screen)
+  corner(root, 10); stroke(root, COL.line, 1, 0)
   local scaleObj = new("UIScale", { Scale = 0.9 }, root)
 
+  local function setIconTransparency(o, v) if o:IsA("ImageLabel") then o.ImageTransparency = v else o.TextTransparency = v end end
+
+  --// Switch no estilo da library (bolinha com Back)
+  local function makeSwitch(parent, pos)
+    local pill = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = pos, Size = UDim2.fromOffset(34, 18), ZIndex = 3 }, parent)
+    corner(pill, 9)
+    local st = stroke(pill, COL.line, 1, 0)
+    local ball = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, Size = UDim2.fromOffset(12, 12), Position = UDim2.fromOffset(3, 3), ZIndex = 4 }, pill)
+    corner(ball, 6)
+    local function paint(on, instant)
+      local info = TweenInfo.new(instant and 0 or 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+      Tween:Create(pill, info, { BackgroundColor3 = on and accent or COL.card }):Play()
+      Tween:Create(st, info, { Color = on and accent or COL.line }):Play()
+      Tween:Create(ball, instant and info or TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+        Position = on and UDim2.fromOffset(19, 3) or UDim2.fromOffset(3, 3),
+      }):Play()
+    end
+    return pill, paint
+  end
+
+  --// Header
   local header = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 48) }, root)
-  new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), ZIndex = 2 }, header)
+  new("Frame", { BackgroundColor3 = COL.line, BackgroundTransparency = 0.7, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), ZIndex = 2 }, header)
   local dragBar = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), Active = true, ZIndex = 1 }, header)
-  local logo = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Position = UDim2.fromOffset(14, 14), Size = UDim2.fromOffset(20, 20), ZIndex = 2 }, header)
-  corner(logo, 6)
-  makeIcon(logo, "eye", 12, COL.bg, UDim2.fromOffset(4, 4)).ZIndex = 3
-  new("TextLabel", { BackgroundTransparency = 1, Text = "Cortex", TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(42, 0), Size = UDim2.fromOffset(70, 48), ZIndex = 2 }, header)
-  new("TextLabel", { BackgroundTransparency = 1, Text = "ESP Preview + Settings", TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(108, 0), Size = UDim2.fromOffset(200, 48), ZIndex = 2 }, header)
+  local logo = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(28, 24), Size = UDim2.fromOffset(26, 26), ZIndex = 2 }, header)
+  corner(logo, 7)
+  makeIcon(logo, "eye", 14, COL.dark, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5)).ZIndex = 3
+  new("TextLabel", { BackgroundTransparency = 1, Text = "Cortex", TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 18, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(120, 26), ZIndex = 2 }, header)
 
-  local enabledPill = new("TextButton", { Text = "", BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -70, 0.5, 0), Size = UDim2.fromOffset(46, 22), ZIndex = 3 }, header)
-  corner(enabledPill, 11)
-  local enabledStroke = stroke(enabledPill, accent, 1.5, 1)
-  local enabledKnob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(2, 2), ZIndex = 4 }, enabledPill)
-  corner(enabledKnob, 9)
-  local closeBtn = new("TextButton", { BackgroundTransparency = 1, Text = "", Position = UDim2.new(1, -34, 0, 0), Size = UDim2.fromOffset(34, 48), ZIndex = 3 }, header)
-  local closeIc = makeIcon(closeBtn, "x", 15, COL.muted, UDim2.fromOffset(9, 16))
+  local enabledPill, paintEnabledSwitch = makeSwitch(header, UDim2.new(1, -52, 0.5, 0))
+  local enabledHit = new("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.fromScale(1, 1), ZIndex = 5 }, enabledPill)
+
+  local closeBtn = new("TextButton", { BackgroundColor3 = Color3.fromRGB(255, 70, 70), BackgroundTransparency = 1, Text = "", AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(28, 28), ZIndex = 3 }, header)
+  corner(closeBtn, 5)
+  local closeIc = makeIcon(closeBtn, "x", 15, COL.muted, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
   closeIc.ZIndex = 4
-  closeBtn.MouseEnter:Connect(function() setIconColor(closeIc, COL.text) end)
-  closeBtn.MouseLeave:Connect(function() setIconColor(closeIc, COL.muted) end)
+  closeBtn.MouseEnter:Connect(function() tween(closeBtn, 0.15, { BackgroundTransparency = 0.85 }); setIconColor(closeIc, Color3.fromRGB(255, 70, 70)) end)
+  closeBtn.MouseLeave:Connect(function() tween(closeBtn, 0.15, { BackgroundTransparency = 1 }); setIconColor(closeIc, COL.muted) end)
 
-  local body = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 48), Size = UDim2.new(1, 0, 1, -48) }, root)
-  local left = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(16, 12), Size = UDim2.new(0, 300, 1, -24) }, body)
-  new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, left)
-  local right = new("ScrollingFrame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(332, 12), Size = UDim2.new(1, -348, 1, -24), CanvasSize = UDim2.new(0, 0, 0, 0), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 4, ScrollBarImageColor3 = accent, BorderSizePixel = 0 }, body)
-  new("UIPadding", { PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8) }, right)
-  new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, right)
+  --// Sidebar + corpo
+  local sidebar = new("Frame", { BackgroundColor3 = COL.bg, BorderSizePixel = 0, Position = UDim2.fromOffset(0, 48), Size = UDim2.new(0, 56, 1, -48) }, root)
+  new("UIListLayout", { Padding = UDim.new(0, 10), HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder }, sidebar)
+  new("UIPadding", { PaddingTop = UDim.new(0, 16) }, sidebar)
+  new("Frame", { BackgroundColor3 = COL.line, BackgroundTransparency = 0.75, BorderSizePixel = 0, Position = UDim2.fromOffset(56, 48), Size = UDim2.new(0, 1, 1, -48) }, root)
+  local body = new("Frame", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Position = UDim2.fromOffset(57, 48), Size = UDim2.new(1, -57, 1, -48) }, root)
+  local left = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 12), Size = UDim2.new(0, 276, 1, -24) }, body)
+  local pages = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(300, 0), Size = UDim2.new(1, -300, 1, 0), ClipsDescendants = true }, body)
 
   local applyFns = {}
   local function apply()
@@ -972,113 +1001,192 @@ function Library:CreateGui(espObject)
   local _, previewPool = buildPreview(left, function() return live end, accent, conns, previewSettings)
   table.insert(applyFns, function() previewPool.SetColor(live.Color) end)
 
-  local function section(text)
-    local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 18) }, right)
-    new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Position = UDim2.fromOffset(0, 4), Size = UDim2.fromOffset(3, 10) }, r)
-    new("TextLabel", { BackgroundTransparency = 1, Text = text, TextColor3 = COL.muted, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(9, 0), Size = UDim2.new(1, -9, 1, 0) }, r)
+  --// Abas
+  local tabList, currentPage, current = {}, nil, nil
+
+  local function selectTab(t)
+    for _, o in ipairs(tabList) do
+      local active = o == t
+      o.Active = active
+      o.Page.Visible = active
+      tween(o.Btn, 0.15, { BackgroundTransparency = active and 0.92 or 1 })
+      tween(o.Ind, 0.15, { BackgroundTransparency = active and 0 or 1, Size = UDim2.fromOffset(3, active and 30 or 0) })
+      setIconTransparency(o.Icon, active and 0 or 0.6)
+    end
+    t.Page.Position = UDim2.fromOffset(0, 8)
+    tween(t.Page, 0.3, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint)
   end
+
+  local function newTab(name, desc, icon)
+    local t = { Active = false }
+    t.Btn = new("TextButton", { BackgroundColor3 = accent, BackgroundTransparency = 1, BorderSizePixel = 0, Text = "", Size = UDim2.new(1, -12, 0, 40) }, sidebar)
+    corner(t.Btn, 6)
+    t.Ind = new("Frame", { BackgroundColor3 = accent, BackgroundTransparency = 1, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromOffset(3, 0) }, t.Btn)
+    corner(t.Ind, 2)
+    t.Icon = makeIcon(t.Btn, icon, 20, accent, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
+    setIconTransparency(t.Icon, 0.6)
+    t.Page = new("ScrollingFrame", { BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 2, ScrollBarImageColor3 = COL.line, Visible = false }, pages)
+    new("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 12), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, t.Page)
+    new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, t.Page)
+    local hdr = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40), LayoutOrder = -1 }, t.Page)
+    new("TextLabel", { BackgroundTransparency = 1, Text = name, TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 20, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 22) }, hdr)
+    new("TextLabel", { BackgroundTransparency = 1, Text = desc, TextColor3 = COL.muted, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 16) }, hdr)
+    t.Btn.MouseEnter:Connect(function()
+      if t.Active then return end
+      tween(t.Btn, 0.15, { BackgroundTransparency = 0.96 }); setIconTransparency(t.Icon, 0.25)
+    end)
+    t.Btn.MouseLeave:Connect(function()
+      if t.Active then return end
+      tween(t.Btn, 0.15, { BackgroundTransparency = 1 }); setIconTransparency(t.Icon, 0.6)
+    end)
+    onClick(t.Btn, function() selectTab(t) end)
+    table.insert(tabList, t)
+    currentPage = t.Page
+    return t
+  end
+
+  --// Groupbox colapsável
+  local function group(title, icon)
+    local box = new("Frame", { BackgroundColor3 = COL.group, BorderSizePixel = 0, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.new(1, 0, 0, 0), ClipsDescendants = true }, currentPage)
+    corner(box, 10); stroke(box, COL.line, 1, 0)
+    new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, box)
+    local head = new("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.new(1, 0, 0, 34), LayoutOrder = 1 }, box)
+    makeIcon(head, icon, 16, accent, UDim2.fromOffset(12, 9))
+    new("TextLabel", { BackgroundTransparency = 1, Text = title, TextColor3 = COL.text, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -60, 1, 0) }, head)
+    local arrow = makeIcon(head, "chevron-down", 13, COL.muted, UDim2.new(1, -12, 0.5, 0), Vector2.new(1, 0.5))
+    new("Frame", { BackgroundColor3 = COL.line, BackgroundTransparency = 0.4, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), LayoutOrder = 2 }, box)
+    local content = new("Frame", { BackgroundTransparency = 1, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.new(1, 0, 0, 0), LayoutOrder = 3 }, box)
+    new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, content)
+    new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 9), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, content)
+    local collapsed = false
+    onClick(head, function()
+      collapsed = not collapsed
+      content.Visible = not collapsed
+      tween(arrow, 0.18, { Rotation = collapsed and -90 or 0 })
+    end)
+    current = content
+  end
+
+  --// Elementos
   local function toggle(label, key, isPreview)
     local source = isPreview and previewSettings or live
-    local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 38) }, right)
-    corner(r, 9); stroke(r, COL.line, 1, 0.45); hoverable(r)
-    new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.6, 0, 1, 0) }, r)
-    local pill = new("TextButton", { Text = "", BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10, 0.5, 0), Size = UDim2.fromOffset(40, 20) }, r)
-    corner(pill, 10)
-    local knob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(2, 2) }, pill)
-    corner(knob, 8)
-    local function paint()
+    local r = new("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.new(1, 0, 0, 22) }, current)
+    local lbl = new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -44, 1, 0) }, r)
+    local _, paintSwitch = makeSwitch(r, UDim2.new(1, 0, 0.5, 0))
+    local function paint(instant)
       local on = source[key] == true
-      tween(pill, 0.16, { BackgroundColor3 = on and accent or COL.line })
-      tween(knob, 0.16, { Position = on and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2) })
+      paintSwitch(on, instant)
+      tween(lbl, 0.16, { TextTransparency = on and 0 or 0.4 })
     end
-    paint()
-    onClick(pill, function()
+    paint(true)
+    r.MouseEnter:Connect(function() if source[key] ~= true then tween(lbl, 0.12, { TextTransparency = 0.15 }) end end)
+    r.MouseLeave:Connect(function() if source[key] ~= true then tween(lbl, 0.12, { TextTransparency = 0.4 }) end end)
+    onClick(r, function()
       source[key] = not source[key]
       if isPreview then previewPool.SetPreviewOption(key, source[key]) else apply() end
       paint()
     end)
   end
+
   local function slider(label, key, min, max, fmt, isPreview)
     local source = isPreview and previewSettings or live
-    local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 50) }, right)
-    corner(r, 9); stroke(r, COL.line, 1, 0.45); hoverable(r)
-    new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 5), Size = UDim2.new(0.6, 0, 0, 18) }, r)
-    local current = tonumber(source[key]) or max
-    current = math.clamp(current, min, max)
-    local val = new("TextLabel", { BackgroundTransparency = 1, Text = fmt(current), TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(0.6, 0, 0, 5), Size = UDim2.new(0.4, -12, 0, 18) }, r)
-    local track = new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Position = UDim2.fromOffset(12, 34), Size = UDim2.new(1, -24, 0, 6), Active = true }, r)
-    corner(track, 3)
-    local fill = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Size = UDim2.new(0, 0, 1, 0) }, track)
-    corner(fill, 3)
-    local knob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, AnchorPoint = Vector2.new(.5, .5), Size = UDim2.fromOffset(14, 14), ZIndex = 3 }, track)
-    corner(knob, 7)
-    local drag = false
+    local page = currentPage
+    local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40) }, current)
+    new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 18) }, r)
+    local bar = new("TextButton", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Text = "", AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 18) }, r)
+    corner(bar, 5); stroke(bar, COL.line, 1, 0)
+    local fill = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1) }, bar)
+    corner(fill, 5)
+    local val = new("TextLabel", { BackgroundTransparency = 1, TextColor3 = COL.text, TextSize = 12, Size = UDim2.fromScale(1, 1), ZIndex = 3 }, bar)
+    new("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual, Color = COL.dark, Thickness = 1 }, val)
+    local function paint(value)
+      val.Text = fmt(value)
+      tween(fill, 0.1, { Size = UDim2.fromScale(math.clamp((value - min) / (max - min), 0, 1), 1) }, Enum.EasingStyle.Quad)
+    end
     local function update(value)
       source[key] = value
-      val.Text = fmt(value)
-      local t = math.clamp((value - min) / (max - min), 0, 1)
-      fill.Size = UDim2.new(t, 0, 1, 0)
-      knob.Position = UDim2.new(t, 0, 0.5, 0)
+      paint(value)
       if isPreview then previewPool.SetPreviewOption(key, value) else apply() end
     end
     local function setX(x)
-      local width = math.max(track.AbsoluteSize.X, 1)
-      local t = math.clamp((x - track.AbsolutePosition.X) / width, 0, 1)
+      local t = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
       local v = min + (max - min) * t
       if key == "MaxDistance" or key == "TitleSize" or key == "TitleOffset" then v = math.floor(v + 0.5) end
       update(v)
     end
-    local t0 = math.clamp((current - min) / (max - min), 0, 1)
-    fill.Size = UDim2.new(t0, 0, 1, 0); knob.Position = UDim2.new(t0, 0, 0.5, 0)
-    track.InputBegan:Connect(function(i)
-      if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = true; setX(i.Position.X) end
+    paint(math.clamp(tonumber(source[key]) or max, min, max))
+    local drag = false
+    bar.InputBegan:Connect(function(i)
+      if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        drag = true; page.ScrollingEnabled = false; setX(i.Position.X)
+      end
     end)
     table.insert(conns, UIS.InputChanged:Connect(function(i)
       if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then setX(i.Position.X) end
     end))
     table.insert(conns, UIS.InputEnded:Connect(function(i)
-      if drag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then drag = false end
+      if drag and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+        drag = false; page.ScrollingEnabled = true
+      end
     end))
   end
+
   local function dropdown(label, key, values, isPreview)
     local source = isPreview and previewSettings or live
-    local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 36), ClipsDescendants = true }, right)
-    corner(r, 9); stroke(r, COL.line, 1, 0.4)
-    new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.5, 0, 0, 36) }, r)
-    local btn = new("TextButton", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Text = tostring(source[key]), TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 6), Size = UDim2.fromOffset(116, 24) }, r)
-    corner(btn, 6)
-    local chev = makeIcon(btn, "chevron-down", 12, COL.muted, UDim2.new(1, -18, 0.5, -6))
-    local list = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 36), Size = UDim2.new(1, -20, 0, #values * 26) }, r)
-    new("UIListLayout", { Padding = UDim.new(0, 2) }, list)
-    local open = false
+    local function nameOf(v) return typeof(v) == "EnumItem" and v.Name or tostring(v) end
+    local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), ClipsDescendants = true }, current)
+    new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -150, 0, 26) }, r)
+    local btn = new("TextButton", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Text = "", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 1), Size = UDim2.fromOffset(140, 24) }, r)
+    corner(btn, 5)
+    local btnStroke = stroke(btn, COL.line, 1, 0)
+    local shown = new("TextLabel", { BackgroundTransparency = 1, Text = nameOf(source[key]), TextColor3 = COL.text, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -30, 1, 0) }, btn)
+    local chev = makeIcon(btn, "chevron-down", 14, COL.muted, UDim2.new(1, -6, 0.5, 0), Vector2.new(1, 0.5))
+    local list = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 30), Size = UDim2.new(1, 0, 0, #values * 26) }, r)
+    new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, list)
+    local opts, open = {}, false
+    local function refresh()
+      for v, o in pairs(opts) do
+        local sel = source[key] == v
+        tween(o.Btn, 0.12, { BackgroundTransparency = sel and 0 or 1 })
+        tween(o.Lbl, 0.12, { TextColor3 = sel and accent or COL.muted })
+      end
+    end
+    local function setOpen(state)
+      open = state
+      tween(r, 0.22, { Size = UDim2.new(1, 0, 0, open and (30 + #values * 26 + 4) or 26) }, Enum.EasingStyle.Quint)
+      tween(chev, 0.2, { Rotation = open and 180 or 0 })
+      tween(btnStroke, 0.15, { Color = open and accent or COL.line })
+    end
     for _, v in ipairs(values) do
-      local opt = new("TextButton", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Text = tostring(v), TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, Size = UDim2.new(1, 0, 0, 24) }, list)
-      corner(opt, 5)
-      opt.MouseEnter:Connect(function() tween(opt, 0.1, { BackgroundColor3 = COL.cardHover, TextColor3 = COL.text }) end)
-      opt.MouseLeave:Connect(function() tween(opt, 0.1, { BackgroundColor3 = COL.panel, TextColor3 = COL.muted }) end)
-      onClick(opt, function()
+      local ob = new("TextButton", { BackgroundColor3 = COL.card, BackgroundTransparency = 1, BorderSizePixel = 0, Text = "", Size = UDim2.new(1, 0, 0, 24) }, list)
+      corner(ob, 5)
+      local ol = new("TextLabel", { BackgroundTransparency = 1, Text = nameOf(v), TextColor3 = COL.muted, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0) }, ob)
+      opts[v] = { Btn = ob, Lbl = ol }
+      ob.MouseEnter:Connect(function()
+        if source[key] ~= v then tween(ol, 0.1, { Position = UDim2.fromOffset(12, 0), TextColor3 = COL.text }) end
+      end)
+      ob.MouseLeave:Connect(function()
+        tween(ol, 0.1, { Position = UDim2.fromOffset(8, 0), TextColor3 = source[key] == v and accent or COL.muted })
+      end)
+      onClick(ob, function()
         source[key] = v
         if isPreview then previewPool.SetPreviewOption(key, v) else apply() end
-        btn.Text = tostring(v); open = false
-        tween(r, 0.22, { Size = UDim2.new(1, 0, 0, 36) })
-        tween(chev, 0.2, { Rotation = 0 })
+        shown.Text = nameOf(v)
+        refresh(); setOpen(false)
       end)
     end
-    onClick(btn, function()
-      open = not open
-      tween(r, 0.22, { Size = UDim2.new(1, 0, 0, open and (36 + #values * 26 + 8) or 36) })
-      tween(chev, 0.2, { Rotation = open and 180 or 0 })
-    end)
+    refresh()
+    onClick(btn, function() setOpen(not open) end)
   end
+
   local function colorRow()
-    local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 36) }, right)
-    corner(r, 9); stroke(r, COL.line, 1, 0.4); hoverable(r)
-    new("TextLabel", { BackgroundTransparency = 1, Text = "Color", TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 0), Size = UDim2.new(0.4, 0, 1, 0) }, r)
-    local sw = { Color3.fromRGB(178, 148, 255), Color3.fromRGB(139, 92, 246), Color3.fromRGB(236, 72, 153), Color3.fromRGB(64, 156, 255), Color3.fromRGB(52, 211, 153), Color3.fromRGB(255, 176, 32) }
+    local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 24) }, current)
+    new("TextLabel", { BackgroundTransparency = 1, Text = "Color", TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(0.3, 0, 1, 0) }, r)
+    local sw = { accent, Color3.fromRGB(139, 92, 246), Color3.fromRGB(236, 72, 153), Color3.fromRGB(64, 156, 255), Color3.fromRGB(52, 211, 153), Color3.fromRGB(255, 176, 32) }
     local rings = {}
     local function mark() for c, ring in pairs(rings) do ring.Transparency = (live.Color == c) and 0 or 1 end end
     for i, c in ipairs(sw) do
-      local s = new("TextButton", { Text = "", BackgroundColor3 = c, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -10 - (i - 1) * 26, 0.5, 0), Size = UDim2.fromOffset(20, 20) }, r)
+      local s = new("TextButton", { Text = "", BackgroundColor3 = c, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(i - 1) * 24, 0.5, 0), Size = UDim2.fromOffset(18, 18) }, r)
       corner(s, 6)
       rings[c] = stroke(s, COL.text, 1.5, 1)
       onClick(s, function() set("Color", c); mark() end)
@@ -1086,38 +1194,38 @@ function Library:CreateGui(espObject)
     mark()
   end
 
-  section("GENERAL")
+  --// Aba ESP
+  local tabEsp = newTab("ESP", "Players, boxes, tracers and bones", "eye")
+  group("General", "user")
   toggle("Players (all)", "Players")
   toggle("Include local", "IncludeLocalPlayer")
   toggle("Team color", "TeamColor")
   toggle("Rainbow", "Rainbow")
   colorRow()
-
-  section("BOX")
+  group("Box", "box")
   dropdown("Box type", "BoxType", { "Corners", "2D", "3D", "None" })
   slider("Thickness", "BoxThickness", 1, 5, function(v) return string.format("%.1f", v) end)
   slider("Transparency", "BoxTransparency", 0, 1, function(v) return string.format("%.2f", v) end)
-
-  section("TRACER")
+  group("Tracer", "crosshair")
   toggle("Tracer", "Tracer")
   dropdown("Origin", "TracerOrigin", { "Bottom", "Center", "Top" })
   slider("Thickness", "TracerThickness", 1, 5, function(v) return string.format("%.1f", v) end)
   slider("Transparency", "TracerTransparency", 0, 1, function(v) return string.format("%.2f", v) end)
-
-  section("SKELETON / HEALTH")
+  group("Skeleton / Health", "activity")
   toggle("Skeleton", "Skeleton")
   slider("Skeleton thickness", "SkeletonThickness", 1, 5, function(v) return string.format("%.1f", v) end)
   slider("Skeleton transparency", "SkeletonTransparency", 0, 1, function(v) return string.format("%.2f", v) end)
   toggle("Health bar", "HealthBar")
   slider("Health thickness", "HealthBarThickness", 1, 5, function(v) return string.format("%.1f", v) end)
 
-  section("HIGHLIGHT")
+  --// Aba Visuals
+  newTab("Visuals", "Highlight and title tags", "sparkles")
+  group("Highlight", "sparkles")
   toggle("Highlight", "Highlight")
   slider("Fill transparency", "FillTransparency", 0, 1, function(v) return string.format("%.2f", v) end)
   slider("Outline transparency", "OutlineTransparency", 0, 1, function(v) return string.format("%.2f", v) end)
   dropdown("Depth", "DepthMode", { Enum.HighlightDepthMode.AlwaysOnTop, Enum.HighlightDepthMode.Occluded })
-
-  section("TITLE")
+  group("Title", "type")
   toggle("Title", "Title")
   dropdown("Mode", "TitleMode", { "Drawing", "Billboard" })
   dropdown("Property", "TitleProperty", { "DisplayName", "Name" })
@@ -1128,7 +1236,9 @@ function Library:CreateGui(espObject)
   toggle("Distance", "ShowDistance")
   slider("Max distance", "MaxDistance", 50, 2000, function(v) return tostring(v) end)
 
-  section("PREVIEW")
+  --// Aba Preview
+  newTab("Preview", "Live character preview options", "sliders-horizontal")
+  group("Preview", "monitor")
   toggle("Auto rotation", "AutoRotate", true)
   slider("Rotation speed", "RotationSpeed", 0, 1.5, function(v) return string.format("%.2f", v) end, true)
   slider("Camera distance", "Zoom", 0.65, 1.6, function(v) return string.format("%.2fx", v) end, true)
@@ -1136,17 +1246,13 @@ function Library:CreateGui(espObject)
   dropdown("Lighting", "Lighting", { "Studio", "Soft", "Contrast" }, true)
   toggle("Show platform", "ShowPlatform", true)
 
-  local function paintEnabled()
-    local on = live.Enabled == true
-    tween(enabledPill, 0.16, { BackgroundColor3 = on and accent or COL.line })
-    tween(enabledKnob, 0.16, { Position = on and UDim2.fromOffset(26, 2) or UDim2.fromOffset(2, 2) })
-    enabledStroke.Transparency = on and 0.3 or 1
-  end
-  paintEnabled()
-  onClick(enabledPill, function()
+  selectTab(tabEsp)
+
+  paintEnabledSwitch(live.Enabled == true, true)
+  onClick(enabledHit, function()
     live.Enabled = not live.Enabled
     if espObject then espObject:SetEnabled(live.Enabled) end
-    paintEnabled()
+    paintEnabledSwitch(live.Enabled == true)
   end)
   onClick(closeBtn, function() root.Visible = false end)
 
