@@ -1,7 +1,7 @@
--- Vanta | universal performance + session library + status GUI (lilac / mobile)
+-- Vanta | universal performance + session library + status GUI rework (lilac / mobile)
 -- CreateSettings(config) -> Set/Get -> Rescan/Reapply/Restore -> Unload
 
-local Vanta = { Version = "1.2.0" }
+local Vanta = { Version = "1.3.0" }
 
 local genv = (getgenv and getgenv()) or shared
 if genv.Vanta and genv.Vanta.Unload then pcall(genv.Vanta.Unload) end
@@ -52,7 +52,7 @@ local defaults = {
 
     ShowGui             = true,
     GuiToggleKey        = Enum.KeyCode.Insert,
-    GuiAccent           = Color3.fromRGB(178, 148, 255),
+    GuiAccent           = Color3.fromRGB(170, 140, 220),
     GuiUpdateHz         = 10,
     GuiOpacity          = 0.98,
     GuiScale            = 1,
@@ -515,15 +515,13 @@ end
 --============================ STATUS GUI ==========================--
 
 local COL = {
-    bg    = Color3.fromRGB(16, 14, 22),
-    panel = Color3.fromRGB(23, 20, 32),
-    card  = Color3.fromRGB(29, 25, 41),
-    line  = Color3.fromRGB(47, 41, 66),
-    text  = Color3.fromRGB(238, 236, 247),
-    muted = Color3.fromRGB(151, 146, 173),
-    mem   = Color3.fromRGB(140, 134, 168),
-    fps   = Color3.fromRGB(228, 225, 240),
+    bg = Color3.fromRGB(9, 9, 11), panel = Color3.fromRGB(11, 11, 13), group = Color3.fromRGB(14, 14, 17),
+    card = Color3.fromRGB(20, 20, 24), cardHover = Color3.fromRGB(30, 30, 36), line = Color3.fromRGB(45, 45, 55),
+    text = Color3.fromRGB(235, 235, 255), muted = Color3.fromRGB(145, 142, 165), dark = Color3.fromRGB(5, 5, 8),
+    mem = Color3.fromRGB(140, 134, 168), fps = Color3.fromRGB(228, 225, 240),
 }
+local UI_FONT = Font.fromEnum(Enum.Font.Code)
+local UI_BOLD = Font.fromEnum(Enum.Font.GothamBold)
 
 local ICON_FALLBACK = {
     ["activity"] = "∿", ["sliders-horizontal"] = "≡", ["pin"] = "📌",
@@ -552,13 +550,18 @@ end
 local function new(class, props, parent)
     local o = Instance.new(class)
     for k, v in pairs(props) do o[k] = v end
+    if o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox") then
+        o.FontFace = (props.Font == Enum.Font.GothamBold) and UI_BOLD or UI_FONT
+    end
     if parent then o.Parent = parent end
     return o
 end
 local function corner(o, r) new("UICorner", { CornerRadius = UDim.new(0, r) }, o) end
-local function stroke(o, c, t, tr) new("UIStroke", { Color = c, Thickness = t or 1, Transparency = tr or 0.4 }, o) end
-local function tween(o, t, props)
-    local tw = Tween:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), props)
+local function stroke(o, c, t, tr)
+    return new("UIStroke", { Color = c, Thickness = t or 1, Transparency = tr or 0.4 }, o)
+end
+local function tween(o, t, props, style)
+    local tw = Tween:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quart, Enum.EasingDirection.Out), props)
     tw:Play(); return tw
 end
 local function setIconColor(o, c)
@@ -629,6 +632,18 @@ end
 
 local function buildGui()
     local accent = cfg.GuiAccent
+    local repaint = {}
+    local function onAccent(fn) repaint[#repaint + 1] = fn end
+    local function setAccent(c)
+        accent = c
+        cfg.GuiAccent = c
+        for _, fn in ipairs(repaint) do fn() end
+    end
+    local function onClick(btn, fn) btn.Activated:Connect(fn) end
+    local function setIconT(o, v)
+        if o:IsA("ImageLabel") then o.ImageTransparency = v else o.TextTransparency = v end
+    end
+
     local screen = new("ScreenGui", {
         Name = "VantaStatus", ResetOnSpawn = false, IgnoreGuiInset = true,
         DisplayOrder = 999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -636,237 +651,412 @@ local function buildGui()
     protect(screen)
     screen.Parent = guiParent()
 
+    local ROOT_W, ROOT_H = 560, 360
     local root = new("Frame", {
-        Name = "Root", BackgroundColor3 = COL.bg, BorderSizePixel = 0,
-        Position = UDim2.fromOffset(24, 90), Size = UDim2.fromOffset(340, 252),
-        BackgroundTransparency = 1 - cfg.GuiOpacity,
+        Name = "Root", BackgroundColor3 = COL.bg, BackgroundTransparency = 1 - cfg.GuiOpacity, BorderSizePixel = 0,
+        Position = UDim2.fromOffset(24, 90), Size = UDim2.fromOffset(ROOT_W, ROOT_H), ClipsDescendants = true,
     }, screen)
-    corner(root, 12); stroke(root, COL.line, 1, 0.3)
-    new("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(210, 200, 235)), Rotation = 90 }, root)
+    corner(root, 10); stroke(root, COL.line, 1, 0)
     local scaleObj = new("UIScale", { Scale = 1 }, root)
 
-    local header = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40) }, root)
-    new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1) }, header)
+    --// Header
+    local header = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 48) }, root)
+    new("Frame", { BackgroundColor3 = COL.line, BackgroundTransparency = 0.7, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), Position = UDim2.new(0, 0, 1, -1), ZIndex = 2 }, header)
+    local logo = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromOffset(28, 24), Size = UDim2.fromOffset(26, 26) }, header)
+    corner(logo, 7)
+    makeIcon(logo, "activity", 14, COL.dark, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
+    onAccent(function() logo.BackgroundColor3 = accent end)
+    new("TextLabel", { BackgroundTransparency = 1, Text = "Vanta", TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 18, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(120, 26) }, header)
 
-    local function tab(x, iconName, label, active)
-        local b = new("TextButton", { BackgroundTransparency = 1, Text = "", Position = UDim2.fromOffset(x, 0), Size = UDim2.fromOffset(92, 40) }, header)
-        local ic = makeIcon(b, iconName, 15, active and accent or COL.muted, UDim2.fromOffset(12, 12))
-        local t = new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = active and COL.text or COL.muted, Font = Enum.Font.GothamMedium, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(34, 0), Size = UDim2.fromOffset(58, 40) }, b)
-        return b, t, ic
-    end
-    local statusTab, statusTxt, statusIc = tab(6, "activity", "Status", true)
-    local optionsTab, optionsTxt, optionsIc = tab(100, "sliders-horizontal", "Options", false)
-
-    local indicator = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Position = UDim2.fromOffset(16, 38), Size = UDim2.fromOffset(0, 2), ZIndex = 3 }, header)
-    corner(indicator, 1)
-    new("UIGradient", { Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.2), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 0.2) }) }, indicator)
-
-    local function iconBtn(x, name)
-        local b = new("TextButton", { BackgroundTransparency = 1, Text = "", Position = UDim2.new(1, x, 0, 0), Size = UDim2.fromOffset(32, 40) }, header)
-        local ic = makeIcon(b, name, 15, COL.muted, UDim2.fromOffset(8, 12))
-        b.MouseEnter:Connect(function() tween(ic, 0.15, {}) ; setIconColor(ic, COL.text) end)
-        b.MouseLeave:Connect(function() setIconColor(ic, COL.muted) end)
+    local controls = new("Frame", { BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(3 * 28 + 2 * 6, 28) }, header)
+    new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Right, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, controls)
+    local function headerButton(order, iconName, hoverColor, restColor)
+        local b = new("TextButton", { BackgroundColor3 = hoverColor or COL.cardHover, BackgroundTransparency = 1, Text = "", Size = UDim2.fromOffset(28, 28), LayoutOrder = order }, controls)
+        corner(b, 5)
+        local ic = makeIcon(b, iconName, 15, COL.muted, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
+        b.MouseEnter:Connect(function()
+            tween(b, 0.15, { BackgroundTransparency = 0.85 }); setIconColor(ic, hoverColor or COL.text)
+        end)
+        b.MouseLeave:Connect(function()
+            tween(b, 0.15, { BackgroundTransparency = 1 }); setIconColor(ic, restColor and restColor() or COL.muted)
+        end)
         return b, ic
     end
-    local pinBtn, pinIc = iconBtn(-100, "pin")
-    local resetBtn = iconBtn(-66, "rotate-ccw")
-    local closeBtn = iconBtn(-32, "x")
+    local pinBtn, pinIc = headerButton(1, "pin", nil, function() return guiLocked and accent or COL.muted end)
+    local resetBtn = headerButton(2, "rotate-ccw")
+    local closeBtn = headerButton(3, "x", Color3.fromRGB(255, 70, 70))
 
-    -- pages (CanvasGroup for fade)
-    local statusPage = new("CanvasGroup", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 1, -40) }, root)
-    local optionsPage = new("CanvasGroup", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 1, -40), Visible = false, GroupTransparency = 1 }, root)
-
-    local cards = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 78) }, statusPage)
-    new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Size = UDim2.new(0, 1, 1, -16), Position = UDim2.new(1 / 3, 0, 0, 8) }, cards)
-    new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Size = UDim2.new(0, 1, 1, -16), Position = UDim2.new(2 / 3, 0, 0, 8) }, cards)
-
-    local function card(i, label, color)
-        local f = new("Frame", { BackgroundTransparency = 1, Position = UDim2.new(i / 3, 0, 0, 0), Size = UDim2.new(1 / 3, 0, 1, 0) }, cards)
-        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 8), Size = UDim2.new(1, -12, 0, 14) }, f)
-        local val = new("TextLabel", { BackgroundTransparency = 1, Text = "--", TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 20, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(12, 22), Size = UDim2.new(1, -12, 0, 24) }, f)
-        local sh = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 50), Size = UDim2.new(1, -24, 0, 26) }, f)
-        return val, makeSpark(sh, color, 40)
-    end
-    local pingVal, pingSpark = card(0, "Ping", accent)
-    local memVal, memSpark = card(1, "Memory", COL.mem)
-    local fpsVal, fpsSpark = card(2, "FPS", COL.fps)
-
-    new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), Position = UDim2.fromOffset(0, 78) }, statusPage)
-
-    local rows = { "Game", "Username", "Session time", "Effects", "Editor tabs" }
-    local rowIcons = { "gamepad-2", "user", "clock", "sparkles", "panel-top" }
-    local rowVals = {}
-    for i, label in ipairs(rows) do
-        local y = 84 + (i - 1) * 32
-        local r = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, y), Size = UDim2.new(1, 0, 0, 32) }, statusPage)
-        makeIcon(r, rowIcons[i], 15, COL.muted, UDim2.fromOffset(12, 8))
-        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(36, 0), Size = UDim2.new(0.5, 0, 1, 0) }, r)
-        rowVals[label] = new("TextLabel", { BackgroundTransparency = 1, Text = "--", TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(0.5, 0, 0, 0), Size = UDim2.new(0.5, -14, 1, 0) }, r)
+    --// Sidebar + corpo
+    local sidebar = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 48), Size = UDim2.new(0, 56, 1, -48) }, root)
+    new("UIListLayout", { Padding = UDim.new(0, 10), HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder }, sidebar)
+    new("UIPadding", { PaddingTop = UDim.new(0, 16) }, sidebar)
+    new("Frame", { BackgroundColor3 = COL.line, BackgroundTransparency = 0.75, BorderSizePixel = 0, Position = UDim2.fromOffset(56, 48), Size = UDim2.new(0, 1, 1, -48) }, root)
+    local body = new("Frame", { BackgroundColor3 = COL.panel, BackgroundTransparency = 1 - cfg.GuiOpacity, BorderSizePixel = 0, Position = UDim2.fromOffset(57, 48), Size = UDim2.new(1, -57, 1, -48), ClipsDescendants = true }, root)
+    local function setOpacity(v)
+        root.BackgroundTransparency = 1 - v
+        body.BackgroundTransparency = 1 - v
     end
 
-    -- options scroll
-    local scroll = new("ScrollingFrame", {
-        BackgroundTransparency = 1, Size = UDim2.new(1, 0, 1, 0), CanvasSize = UDim2.new(0, 0, 0, 0),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 4, ScrollBarImageColor3 = accent,
-        ScrollBarImageTransparency = 0.3, BorderSizePixel = 0,
-    }, optionsPage)
-    new("UIPadding", { PaddingTop = UDim.new(0, 10), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, scroll)
-    new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, scroll)
+    --// Abas
+    local tabs, currentPage, current, curTab = {}, nil, nil, nil
 
-    local function sectionLabel(text)
-        new("TextLabel", { BackgroundTransparency = 1, Text = text, TextColor3 = COL.muted, Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 16) }, scroll)
+    local function selectTab(t)
+        for _, o in ipairs(tabs) do
+            local active = o == t
+            o.Active = active
+            o.Page.Visible = active
+            tween(o.Btn, 0.15, { BackgroundTransparency = active and 0.92 or 1 })
+            tween(o.Ind, 0.15, { BackgroundTransparency = active and 0 or 1, Size = UDim2.fromOffset(3, active and 30 or 0) })
+            setIconT(o.Icon, active and 0 or 0.6)
+        end
+        t.Page.Position = UDim2.fromOffset(0, 8)
+        tween(t.Page, 0.3, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint)
     end
-    local function buttonRow(label, getText, onClick)
-        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 36) }, scroll)
-        corner(r, 8); stroke(r, COL.line, 1, 0.4)
-        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.5, 0, 1, 0) }, r)
-        local b = new("TextButton", { BackgroundColor3 = COL.panel, BorderSizePixel = 0, Text = getText(), TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(110, 26) }, r)
-        corner(b, 6)
-        b.MouseButton1Click:Connect(function() onClick(b) end)
-        return b
+
+    local function newTab(name, desc, icon)
+        local t = { Active = false, Order = 0 }
+        t.Btn = new("TextButton", { BackgroundColor3 = accent, BackgroundTransparency = 1, BorderSizePixel = 0, Text = "", Size = UDim2.new(1, -12, 0, 40), LayoutOrder = #tabs + 1 }, sidebar)
+        corner(t.Btn, 6)
+        t.Ind = new("Frame", { BackgroundColor3 = accent, BackgroundTransparency = 1, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.fromScale(0, 0.5), Size = UDim2.fromOffset(3, 0) }, t.Btn)
+        corner(t.Ind, 2)
+        t.Icon = makeIcon(t.Btn, icon, 20, accent, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
+        setIconT(t.Icon, 0.6)
+        onAccent(function()
+            t.Btn.BackgroundColor3 = accent; t.Ind.BackgroundColor3 = accent; setIconColor(t.Icon, accent)
+        end)
+        t.Page = new("ScrollingFrame", { BackgroundTransparency = 1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollBarThickness = 2, ScrollBarImageColor3 = COL.line, Visible = false }, body)
+        new("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, t.Page)
+        new("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, t.Page)
+        local hdr = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40), LayoutOrder = -1 }, t.Page)
+        new("TextLabel", { BackgroundTransparency = 1, Text = name, TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 20, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 22) }, hdr)
+        new("TextLabel", { BackgroundTransparency = 1, Text = desc, TextColor3 = COL.muted, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(0, 22), Size = UDim2.new(1, 0, 0, 16) }, hdr)
+        t.Btn.MouseEnter:Connect(function()
+            if t.Active then return end
+            tween(t.Btn, 0.15, { BackgroundTransparency = 0.96 }); setIconT(t.Icon, 0.25)
+        end)
+        t.Btn.MouseLeave:Connect(function()
+            if t.Active then return end
+            tween(t.Btn, 0.15, { BackgroundTransparency = 1 }); setIconT(t.Icon, 0.6)
+        end)
+        onClick(t.Btn, function() selectTab(t) end)
+        tabs[#tabs + 1] = t
+        currentPage, curTab = t.Page, t
+        return t
     end
-    local function toggleRow(label, key)
-        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 36) }, scroll)
-        corner(r, 8); stroke(r, COL.line, 1, 0.4)
-        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.6, 0, 1, 0) }, r)
-        local pill = new("TextButton", { Text = "", BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(42, 22) }, r)
-        corner(pill, 11)
-        local knob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(2, 2) }, pill)
-        corner(knob, 9)
-        local function paint(anim)
+
+    --// Groupbox colapsável
+    local function group(title, icon)
+        curTab.Order += 1
+        local box = new("Frame", { BackgroundColor3 = COL.group, BorderSizePixel = 0, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.new(1, 0, 0, 0), ClipsDescendants = true, LayoutOrder = curTab.Order }, currentPage)
+        corner(box, 10); stroke(box, COL.line, 1, 0)
+        new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder }, box)
+        local head = new("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.new(1, 0, 0, 34), LayoutOrder = 1 }, box)
+        local gi = makeIcon(head, icon, 16, accent, UDim2.fromOffset(12, 9))
+        onAccent(function() setIconColor(gi, accent) end)
+        new("TextLabel", { BackgroundTransparency = 1, Text = title, TextColor3 = COL.text, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(36, 0), Size = UDim2.new(1, -60, 1, 0) }, head)
+        local arrow = makeIcon(head, "chevron-down", 13, COL.muted, UDim2.new(1, -12, 0.5, 0), Vector2.new(1, 0.5))
+        new("Frame", { BackgroundColor3 = COL.line, BackgroundTransparency = 0.4, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 1), LayoutOrder = 2 }, box)
+        local content = new("Frame", { BackgroundTransparency = 1, AutomaticSize = Enum.AutomaticSize.Y, Size = UDim2.new(1, 0, 0, 0), LayoutOrder = 3 }, box)
+        new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, content)
+        new("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 9), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) }, content)
+        local collapsed = false
+        onClick(head, function()
+            collapsed = not collapsed
+            content.Visible = not collapsed
+            tween(arrow, 0.18, { Rotation = collapsed and -90 or 0 })
+        end)
+        current = content
+    end
+
+    --// Switch (bolinha com Back)
+    local function makeSwitch(parent, pos)
+        local pill = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = pos, Size = UDim2.fromOffset(34, 18) }, parent)
+        corner(pill, 9)
+        local st = stroke(pill, COL.line, 1, 0)
+        local ball = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, Size = UDim2.fromOffset(12, 12), Position = UDim2.fromOffset(3, 3) }, pill)
+        corner(ball, 6)
+        local function paint(on, instant)
+            local info = TweenInfo.new(instant and 0 or 0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            Tween:Create(pill, info, { BackgroundColor3 = on and accent or COL.card }):Play()
+            Tween:Create(st, info, { Color = on and accent or COL.line }):Play()
+            Tween:Create(ball, instant and info or TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+                Position = on and UDim2.fromOffset(19, 3) or UDim2.fromOffset(3, 3),
+            }):Play()
+        end
+        return pill, paint
+    end
+
+    --// Elementos
+    local function toggle(label, key)
+        local r = new("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.new(1, 0, 0, 22) }, current)
+        local lbl = new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -44, 1, 0) }, r)
+        local _, paintSwitch = makeSwitch(r, UDim2.new(1, 0, 0.5, 0))
+        local function paint(instant)
             local on = cfg[key] == true
-            if anim then
-                tween(pill, 0.18, { BackgroundColor3 = on and accent or COL.line })
-                tween(knob, 0.18, { Position = on and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2) })
-            else
-                pill.BackgroundColor3 = on and accent or COL.line
-                knob.Position = on and UDim2.fromOffset(22, 2) or UDim2.fromOffset(2, 2)
-            end
+            paintSwitch(on, instant)
+            tween(lbl, instant and 0 or 0.16, { TextTransparency = on and 0 or 0.4 })
         end
-        paint(false)
-        pill.MouseButton1Click:Connect(function() Vanta.Set(key, not cfg[key]); paint(true) end)
-        return paint
+        paint(true)
+        onAccent(function() paint(true) end)
+        r.MouseEnter:Connect(function() if cfg[key] ~= true then tween(lbl, 0.12, { TextTransparency = 0.15 }) end end)
+        r.MouseLeave:Connect(function() if cfg[key] ~= true then tween(lbl, 0.12, { TextTransparency = 0.4 }) end end)
+        onClick(r, function()
+            Vanta.Set(key, not cfg[key])
+            paint(false)
+        end)
     end
-    local function sliderRow(label, key, min, max, fmt, onLive)
-        local r = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 48) }, scroll)
-        corner(r, 8); stroke(r, COL.line, 1, 0.4)
-        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 5), Size = UDim2.new(0.6, 0, 0, 18) }, r)
-        local val = new("TextLabel", { BackgroundTransparency = 1, Text = "", TextColor3 = COL.text, Font = Enum.Font.GothamMedium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(0.6, 0, 0, 5), Size = UDim2.new(0.4, -10, 0, 18) }, r)
-        local track = new("Frame", { BackgroundColor3 = COL.line, BorderSizePixel = 0, Position = UDim2.fromOffset(10, 32), Size = UDim2.new(1, -20, 0, 6) }, r)
-        corner(track, 3)
-        local fill = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Size = UDim2.new(0, 0, 1, 0) }, track)
-        corner(fill, 3)
-        local knob = new("Frame", { BackgroundColor3 = COL.text, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(14, 14), ZIndex = 3 }, track)
-        corner(knob, 7)
-        local dragging = false
-        local function setFromX(x, finished)
-            local w = track.AbsoluteSize.X
-            local t = math.clamp((x - track.AbsolutePosition.X) / w, 0, 1)
-            local v = min + (max - min) * t
-            if key == "GuiUpdateHz" or key == "TargetFPS" or key == "FpsCap" then v = math.floor(v + 0.5) end
-            cfg[key] = v
+
+    local applyScale
+    local function slider(label, key, min, max, fmt, opts)
+        opts = opts or {}
+        local page = currentPage
+        local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 40) }, current)
+        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, 0, 0, 18) }, r)
+        local bar = new("TextButton", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Text = "", AnchorPoint = Vector2.new(0, 1), Position = UDim2.fromScale(0, 1), Size = UDim2.new(1, 0, 0, 18) }, r)
+        corner(bar, 5); stroke(bar, COL.line, 1, 0)
+        local fill = new("Frame", { BackgroundColor3 = accent, BorderSizePixel = 0, Size = UDim2.fromScale(0, 1) }, bar)
+        corner(fill, 5)
+        onAccent(function() fill.BackgroundColor3 = accent end)
+        local val = new("TextLabel", { BackgroundTransparency = 1, TextColor3 = COL.text, TextSize = 12, Size = UDim2.fromScale(1, 1), ZIndex = 3 }, bar)
+        new("UIStroke", { ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual, Color = COL.dark, Thickness = 1 }, val)
+
+        local function paint(v, instant)
             val.Text = fmt(v)
-            fill.Size = UDim2.new(t, 0, 1, 0)
-            knob.Position = UDim2.new(t, 0, 0.5, 0)
-            if onLive then onLive(v, finished) end
-            if finished and key ~= "GuiOpacity" and key ~= "GuiScale" and key ~= "GuiUpdateHz" then Vanta.Set(key, v) end
+            tween(fill, instant and 0 or 0.1, { Size = UDim2.fromScale(math.clamp((v - min) / (max - min), 0, 1), 1) }, Enum.EasingStyle.Quad)
         end
-        track.InputBegan:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = true; setFromX(i.Position.X, false) end
+        local function setFromX(x, finished)
+            local t = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+            local v = min + (max - min) * t
+            if opts.int then v = math.floor(v + 0.5) end
+            cfg[key] = v
+            paint(v)
+            if opts.live then opts.live(v) end
+            if finished and not opts.gui then Vanta.Set(key, v) end
+        end
+        paint(math.clamp(tonumber(cfg[key]) or min, min, max), true)
+
+        local dragging = false
+        bar.InputBegan:Connect(function(i)
+            if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                dragging = true; page.ScrollingEnabled = false; setFromX(i.Position.X, false)
+            end
         end)
         table.insert(guiDragConns, UIS.InputChanged:Connect(function(i)
-            if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then setFromX(i.Position.X, false) end
+            if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+                setFromX(i.Position.X, false)
+            end
         end))
         table.insert(guiDragConns, UIS.InputEnded:Connect(function(i)
-            if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then dragging = false; setFromX(i.Position.X, true) end
+            if dragging and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+                dragging = false; page.ScrollingEnabled = true; setFromX(i.Position.X, true)
+            end
         end))
-        local t = (cfg[key] - min) / (max - min)
-        val.Text = fmt(cfg[key]); fill.Size = UDim2.new(t, 0, 1, 0); knob.Position = UDim2.new(t, 0, 0.5, 0)
     end
 
-    sectionLabel("KEYBIND")
-    local keyBtn = buttonRow("Toggle key", function() return cfg.GuiToggleKey.Name end, function(b)
-        guiRebind = true; b.Text = "press a key…"; b.TextColor3 = accent
-    end)
+    local function dropdown(label, key, names, opts)
+        opts = opts or {}
+        local toCfg = opts.toCfg or function(n) return n end
+        local fromCfg = opts.fromCfg or function(v) return tostring(v) end
+        local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), ClipsDescendants = true }, current)
+        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -150, 0, 26) }, r)
+        local btn = new("TextButton", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Text = "", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 1), Size = UDim2.fromOffset(140, 24) }, r)
+        corner(btn, 5)
+        local btnStroke = stroke(btn, COL.line, 1, 0)
+        local shown = new("TextLabel", { BackgroundTransparency = 1, Text = fromCfg(cfg[key]), TextColor3 = COL.text, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -30, 1, 0) }, btn)
+        local chev = makeIcon(btn, "chevron-down", 14, COL.muted, UDim2.new(1, -6, 0.5, 0), Vector2.new(1, 0.5))
+        local list = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(0, 30), Size = UDim2.new(1, 0, 0, #names * 26) }, r)
+        new("UIListLayout", { Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder }, list)
 
-    sectionLabel("APPEARANCE")
-    local swatchRow = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.new(1, 0, 0, 36) }, scroll)
-    corner(swatchRow, 8); stroke(swatchRow, COL.line, 1, 0.4)
-    new("TextLabel", { BackgroundTransparency = 1, Text = "Accent", TextColor3 = COL.muted, Font = Enum.Font.Gotham, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0.4, 0, 1, 0) }, swatchRow)
-    local swatches = { Color3.fromRGB(178, 148, 255), Color3.fromRGB(139, 92, 246), Color3.fromRGB(236, 72, 153), Color3.fromRGB(64, 156, 255), Color3.fromRGB(52, 211, 153) }
-    local accentRefresh = {}
-    for i, c in ipairs(swatches) do
-        local s = new("TextButton", { Text = "", BackgroundColor3 = c, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8 - (i - 1) * 26, 0.5, 0), Size = UDim2.fromOffset(20, 20) }, swatchRow)
-        corner(s, 6)
-        s.MouseButton1Click:Connect(function() cfg.GuiAccent = c; for _, fn in ipairs(accentRefresh) do fn(c) end end)
+        local items, open = {}, false
+        local function refresh()
+            local sel = fromCfg(cfg[key])
+            shown.Text = sel
+            for n, o in pairs(items) do
+                local on = n == sel
+                tween(o.Btn, 0.12, { BackgroundTransparency = on and 0 or 1 })
+                tween(o.Lbl, 0.12, { TextColor3 = on and accent or COL.muted })
+            end
+        end
+        local function setOpen(state)
+            open = state
+            tween(r, 0.22, { Size = UDim2.new(1, 0, 0, open and (30 + #names * 26 + 4) or 26) }, Enum.EasingStyle.Quint)
+            tween(chev, 0.2, { Rotation = open and 180 or 0 })
+            tween(btnStroke, 0.15, { Color = open and accent or COL.line })
+        end
+        for i, n in ipairs(names) do
+            local ob = new("TextButton", { BackgroundColor3 = COL.card, BackgroundTransparency = 1, BorderSizePixel = 0, Text = "", Size = UDim2.new(1, 0, 0, 24), LayoutOrder = i }, list)
+            corner(ob, 5)
+            local ol = new("TextLabel", { BackgroundTransparency = 1, Text = n, TextColor3 = COL.muted, TextSize = 13, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(8, 0), Size = UDim2.new(1, -16, 1, 0) }, ob)
+            items[n] = { Btn = ob, Lbl = ol }
+            ob.MouseEnter:Connect(function()
+                if fromCfg(cfg[key]) ~= n then tween(ol, 0.1, { Position = UDim2.fromOffset(12, 0), TextColor3 = COL.text }) end
+            end)
+            ob.MouseLeave:Connect(function()
+                tween(ol, 0.1, { Position = UDim2.fromOffset(8, 0), TextColor3 = fromCfg(cfg[key]) == n and accent or COL.muted })
+            end)
+            onClick(ob, function()
+                Vanta.Set(key, toCfg(n))
+                refresh(); setOpen(false)
+            end)
+        end
+        refresh()
+        onAccent(refresh)
+        onClick(btn, function() setOpen(not open) end)
     end
 
-    sliderRow("Opacity", "GuiOpacity", 0.6, 1, function(v) return string.format("%d%%", v * 100) end, function(v) root.BackgroundTransparency = 1 - v end)
-    sliderRow("Scale", "GuiScale", 0.6, 1.4, function(v) return string.format("%.2fx", v) end, function() end)
-    sliderRow("Update rate", "GuiUpdateHz", 5, 30, function(v) return v .. " Hz" end)
-
-    sectionLabel("PERFORMANCE")
-    toggleRow("Remove shadows", "RemoveShadows")
-    toggleRow("Disable particles", "DisableParticles")
-    toggleRow("Adaptive quality", "AdaptiveQuality")
-    toggleRow("Keep awake", "KeepAwake")
-    sliderRow("Target FPS", "TargetFPS", 30, 144, function(v) return tostring(v) end)
-    sliderRow("FPS cap", "FpsCap", 0, 240, function(v) return v == 0 and "uncapped" or tostring(v) end)
-
-    sectionLabel("ACTIONS")
-    buttonRow("Rescan", function() return "run" end, function() Vanta.Rescan() end)
-    buttonRow("Reapply", function() return "run" end, function() Vanta.Reapply() end)
-    buttonRow("Restore", function() return "run" end, function() Vanta.Restore() end)
-
-    table.insert(accentRefresh, function(c)
-        indicator.BackgroundColor3 = c
-        pingSpark.SetColor(c)
-        scroll.ScrollBarImageColor3 = c
-        setIconColor(statusIc, c)
-    end)
-
-    -- animated indicator + tab fade
-    local function moveIndicator(btn, instant)
-        local x = btn.Position.X.Offset + 12
-        local w = 66
-        if instant then
-            indicator.Position = UDim2.fromOffset(x, 38)
-            indicator.Size = UDim2.fromOffset(w, 2)
-        else
-            tween(indicator, 0.28, { Position = UDim2.fromOffset(x, 38), Size = UDim2.fromOffset(w, 2) })
+    local function buttonRow(list)
+        local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26) }, current)
+        new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalFlex = Enum.UIFlexAlignment.Fill, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, r)
+        for i, item in ipairs(list) do
+            local b = new("TextButton", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Text = item[1], TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, Size = UDim2.fromScale(1, 1), LayoutOrder = i }, r)
+            corner(b, 5)
+            local st = stroke(b, COL.line, 1, 0)
+            local sc = new("UIScale", {}, b)
+            b.MouseEnter:Connect(function()
+                tween(b, 0.15, { TextTransparency = 0, BackgroundColor3 = COL.cardHover }); tween(st, 0.15, { Color = accent })
+            end)
+            local function release()
+                tween(sc, 0.22, { Scale = 1 }, Enum.EasingStyle.Back)
+            end
+            b.MouseLeave:Connect(function()
+                tween(b, 0.15, { TextTransparency = 0.4, BackgroundColor3 = COL.card }); tween(st, 0.15, { Color = COL.line }); release()
+            end)
+            b.MouseButton1Down:Connect(function() tween(sc, 0.08, { Scale = 0.95 }, Enum.EasingStyle.Quad) end)
+            b.MouseButton1Up:Connect(release)
+            onClick(b, item[2])
         end
     end
-    local currentTab = true
-    local function setTab(status)
-        if status == currentTab then return end
-        currentTab = status
-        local show, hide = status and statusPage or optionsPage, status and optionsPage or statusPage
-        show.Visible = true
-        tween(show, 0.22, { GroupTransparency = 0 })
-        tween(hide, 0.18, { GroupTransparency = 1 })
-        task.delay(0.2, function() if hide.GroupTransparency >= 0.99 then hide.Visible = false end end)
-        statusTxt.TextColor3 = status and COL.text or COL.muted
-        optionsTxt.TextColor3 = not status and COL.text or COL.muted
-        setIconColor(statusIc, status and accent or COL.muted)
-        setIconColor(optionsIc, not status and accent or COL.muted)
-        moveIndicator(status and statusTab or optionsTab, false)
-        root.Size = UDim2.fromOffset(340, status and 252 or 340)
-    end
-    statusTab.MouseButton1Click:Connect(function() setTab(true) end)
-    optionsTab.MouseButton1Click:Connect(function() setTab(false) end)
-    indicator.Size = UDim2.fromOffset(0, 2)
-    task.defer(function() moveIndicator(statusTab, false) end)
 
-    pinBtn.MouseButton1Click:Connect(function()
+    local keyBtn
+    local function keybindRow()
+        local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26) }, current)
+        new("TextLabel", { BackgroundTransparency = 1, Text = "Toggle key", TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -150, 1, 0) }, r)
+        keyBtn = new("TextButton", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Text = cfg.GuiToggleKey.Name, TextColor3 = COL.text, TextSize = 13, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 1), Size = UDim2.fromOffset(140, 24) }, r)
+        corner(keyBtn, 5); stroke(keyBtn, COL.line, 1, 0)
+        onClick(keyBtn, function()
+            guiRebind = true; keyBtn.Text = "press a key..."; keyBtn.TextColor3 = accent
+        end)
+    end
+
+    local function swatchRow()
+        local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 24) }, current)
+        new("TextLabel", { BackgroundTransparency = 1, Text = "Accent", TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(0.3, 0, 1, 0) }, r)
+        local list = { Color3.fromRGB(170, 140, 220), Color3.fromRGB(139, 92, 246), Color3.fromRGB(236, 72, 153), Color3.fromRGB(64, 156, 255), Color3.fromRGB(52, 211, 153), Color3.fromRGB(255, 176, 32) }
+        local rings = {}
+        local function mark() for c, ring in pairs(rings) do ring.Transparency = (accent == c) and 0 or 1 end end
+        for i, c in ipairs(list) do
+            local s = new("TextButton", { Text = "", BackgroundColor3 = c, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -(i - 1) * 24, 0.5, 0), Size = UDim2.fromOffset(18, 18) }, r)
+            corner(s, 6)
+            rings[c] = stroke(s, COL.text, 1.5, 1)
+            onClick(s, function() setAccent(c); mark() end)
+        end
+        mark()
+    end
+
+    local function infoRow(label, icon)
+        local r = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 22) }, current)
+        makeIcon(r, icon, 15, COL.muted, UDim2.fromOffset(0, 3))
+        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.text, TextTransparency = 0.4, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(24, 0), Size = UDim2.new(0.5, -24, 1, 0) }, r)
+        return new("TextLabel", { BackgroundTransparency = 1, Text = "--", TextColor3 = COL.text, TextSize = 14, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.fromScale(0.5, 0), Size = UDim2.fromScale(0.5, 1) }, r)
+    end
+
+    --// Aba Status
+    local tStatus = newTab("Status", "Live performance and session", "activity")
+    group("Live", "gauge")
+    local cardsRow = new("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 86) }, current)
+    new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalFlex = Enum.UIFlexAlignment.Fill, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, cardsRow)
+    local function card(label, color)
+        local f = new("Frame", { BackgroundColor3 = COL.card, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1) }, cardsRow)
+        corner(f, 8); stroke(f, COL.line, 1, 0)
+        new("TextLabel", { BackgroundTransparency = 1, Text = label, TextColor3 = COL.muted, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 6), Size = UDim2.new(1, -20, 0, 14) }, f)
+        local val = new("TextLabel", { BackgroundTransparency = 1, Text = "--", TextColor3 = COL.text, Font = Enum.Font.GothamBold, TextSize = 20, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 20), Size = UDim2.new(1, -20, 0, 24) }, f)
+        local sh = new("Frame", { BackgroundTransparency = 1, Position = UDim2.fromOffset(10, 52), Size = UDim2.new(1, -20, 0, 26) }, f)
+        return val, makeSpark(sh, color, 40)
+    end
+    local pingVal, pingSpark = card("Ping", accent)
+    local memVal, memSpark = card("Memory", COL.mem)
+    local fpsVal, fpsSpark = card("FPS", COL.fps)
+    onAccent(function() pingSpark.SetColor(accent) end)
+
+    group("Session", "clock")
+    local rowVals = {
+        Game = infoRow("Game", "gamepad-2"),
+        Username = infoRow("Username", "user"),
+        Session = infoRow("Session time", "clock"),
+        Effects = infoRow("Effects", "sparkles"),
+        Quality = infoRow("Quality", "gauge"),
+    }
+
+    --// Aba Performance
+    newTab("Performance", "Rendering, world and quality", "zap")
+    group("Rendering", "cpu")
+    toggle("Remove shadows", "RemoveShadows")
+    toggle("Remove textures", "RemoveTextures")
+    toggle("Simplify materials", "SimplifyMaterials")
+    toggle("Mesh detail", "MeshDetail")
+    toggle("Disable post effects", "DisablePostEffects")
+    dropdown("Material", "MaterialChoice", { "Plastic", "SmoothPlastic", "Concrete", "Metal", "Wood", "Fabric" })
+    dropdown("Lighting", "LightingTechnology", { "Default", "Compatibility", "Voxel", "ShadowMap", "Future" }, {
+        toCfg = function(n) return n ~= "Default" and n or false end,
+        fromCfg = function(v) return v or "Default" end,
+    })
+    group("World", "globe")
+    toggle("Disable particles", "DisableParticles")
+    toggle("Remove atmosphere", "RemoveAtmosphere")
+    toggle("Disable clouds", "DisableClouds")
+    toggle("Terrain water", "TerrainWater")
+    toggle("Remove grass", "RemoveGrass")
+    toggle("Disable lights", "DisableLights")
+    slider("Light range cap", "LightRangeCap", 0, 100, function(v) return v == 0 and "off" or tostring(v) end, { int = true })
+    slider("Particle rate cap", "ParticleRateCap", 0, 50, function(v) return v == 0 and "off" or tostring(v) end, { int = true })
+    group("Quality", "gauge")
+    slider("Quality level", "QualityLevel", 1, 10, function(v) return tostring(v) end, { int = true })
+    toggle("Adaptive quality", "AdaptiveQuality")
+    slider("Target FPS", "TargetFPS", 30, 144, function(v) return tostring(v) end, { int = true })
+    slider("FPS cap", "FpsCap", 0, 240, function(v) return v == 0 and "uncapped" or tostring(v) end, { int = true })
+    group("Actions", "play")
+    buttonRow({
+        { "Rescan", function() Vanta.Rescan() end },
+        { "Reapply", function() Vanta.Reapply() end },
+        { "Restore", function() Vanta.Restore() end },
+    })
+
+    --// Aba Session
+    newTab("Session", "Anti-AFK and keep awake", "shield")
+    group("Anti-AFK", "shield")
+    toggle("Anti AFK", "AntiAfk")
+    toggle("AFK pulse", "AfkPulse")
+    toggle("Move pulse", "MovePulse")
+    toggle("Keep awake", "KeepAwake")
+    slider("Keep awake interval", "KeepAwakeInterval", 10, 120, function(v) return v .. " s" end, { int = true })
+    toggle("Anti kick", "AntiKick")
+    group("Avatar", "user")
+    toggle("Remove accessories", "RemoveAccessories")
+    toggle("Remove clothing", "RemoveClothing")
+
+    --// Aba Interface
+    newTab("Interface", "Keybind and appearance", "palette")
+    group("Keybind", "keyboard")
+    keybindRow()
+    group("Appearance", "paintbrush")
+    swatchRow()
+    slider("Opacity", "GuiOpacity", 0.6, 1, function(v) return string.format("%d%%", v * 100) end, { gui = true, live = setOpacity })
+    slider("Scale", "GuiScale", 0.6, 1.4, function(v) return string.format("%.2fx", v) end, { gui = true, live = function() applyScale() end })
+    slider("Update rate", "GuiUpdateHz", 5, 30, function(v) return v .. " Hz" end, { gui = true, int = true })
+
+    selectTab(tStatus)
+
+    --// Header actions
+    onClick(pinBtn, function()
         guiLocked = not guiLocked
         setIconColor(pinIc, guiLocked and accent or COL.muted)
     end)
-    resetBtn.MouseButton1Click:Connect(function()
+    onClick(resetBtn, function()
         pingSpark.Clear(); memSpark.Clear(); fpsSpark.Clear(); sessionStart = clock()
     end)
-    closeBtn.MouseButton1Click:Connect(function() root.Visible = false end)
+    onClick(closeBtn, function() root.Visible = false end)
 
-    -- drag (mouse + touch)
+    --// Drag (mouse + touch)
     local dragging, dragStart, startPos = false, nil, nil
     header.InputBegan:Connect(function(i)
         if guiLocked then return end
@@ -882,7 +1072,7 @@ local function buildGui()
         end
     end))
 
-    -- keybind + rebind
+    --// Keybind + rebind
     guiKeyConn = UIS.InputBegan:Connect(function(i, processed)
         if guiRebind then
             if i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode ~= Enum.KeyCode.Unknown then
@@ -895,57 +1085,64 @@ local function buildGui()
         if i.KeyCode == cfg.GuiToggleKey then root.Visible = not root.Visible end
     end)
 
-    -- mobile floating toggle
+    --// Botão flutuante (mobile) - arrastar não abre/fecha
     if cfg.GuiMobileButton and isTouch then
         local fab = new("TextButton", { Text = "", BackgroundColor3 = COL.panel, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -16, 1, -16), Size = UDim2.fromOffset(48, 48), ZIndex = 50 }, screen)
-        corner(fab, 24); stroke(fab, accent, 1.5, 0.2)
-        makeIcon(fab, "activity", 20, accent, UDim2.fromOffset(14, 14))
-        local fd, fs, fp = false, nil, nil
+        corner(fab, 24)
+        local fabStroke = stroke(fab, accent, 1.5, 0.2)
+        local fabIcon = makeIcon(fab, "activity", 20, accent, UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
+        onAccent(function() fabStroke.Color = accent; setIconColor(fabIcon, accent) end)
+        local fd, fs, fp, moved = false, nil, nil, false
         fab.InputBegan:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-                fd = true; fs = i.Position; fp = fab.Position
-                i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then fd = false end end)
+                fd = true; moved = false; fs = i.Position; fp = fab.Position
+                i.Changed:Connect(function()
+                    if i.UserInputState == Enum.UserInputState.End then
+                        fd = false
+                        if not moved then root.Visible = not root.Visible end
+                    end
+                end)
             end
         end)
         table.insert(guiDragConns, UIS.InputChanged:Connect(function(i)
             if fd and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
                 local d = i.Position - fs
-                fab.Position = UDim2.new(fp.X.Scale, fp.X.Offset + d.X, fp.Y.Scale, fp.Y.Offset + d.Y)
+                if d.Magnitude > 8 then moved = true end
+                if moved then fab.Position = UDim2.new(fp.X.Scale, fp.X.Offset + d.X, fp.Y.Scale, fp.Y.Offset + d.Y) end
             end
         end))
-        fab.MouseButton1Click:Connect(function() root.Visible = not root.Visible end)
     end
 
-    -- auto-scale / fit
-    local function applyScale()
+    --// Escala / encaixe na tela
+    local baseScale = 1
+    applyScale = function()
         local cam = Workspace.CurrentCamera
         local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-        local base = cfg.GuiScale * (isTouch and 0.85 or 1)
+        baseScale = cfg.GuiScale * (isTouch and 0.85 or 1)
         if cfg.GuiAutoScale then
-            local fit = math.min((vp.X * 0.92) / 340, (vp.Y * 0.8) / 340)
-            base = base * math.clamp(fit, 0.5, 1)
+            baseScale = baseScale * math.clamp(math.min(vp.X * 0.94 / ROOT_W, vp.Y * 0.85 / ROOT_H), 0.5, 1)
         end
-        scaleObj.Scale = base
-        local w, h = 340 * base, 340 * base
-        local x = math.clamp(root.Position.X.Offset, 0, math.max(0, vp.X - w))
-        local y = math.clamp(root.Position.Y.Offset, 0, math.max(0, vp.Y - h))
+        scaleObj.Scale = baseScale
+        local x = math.clamp(root.Position.X.Offset, 0, math.max(0, vp.X - ROOT_W * baseScale))
+        local y = math.clamp(root.Position.Y.Offset, 0, math.max(0, vp.Y - ROOT_H * baseScale))
         root.Position = UDim2.fromOffset(x, y)
     end
     applyScale()
+    scaleObj.Scale = baseScale * 0.9
+    tween(scaleObj, 0.35, { Scale = baseScale }, Enum.EasingStyle.Back)
     local cam = Workspace.CurrentCamera
     if cam then
-        table.insert(guiDragConns, cam:GetPropertyChangedSignal("ViewportSize"):Connect(applyScale))
+        table.insert(guiDragConns, cam:GetPropertyChangedSignal("ViewportSize"):Connect(function() applyScale() end))
     end
-    table.insert(accentRefresh, function() end)
-    local scaleConn = RunService.RenderStepped:Connect(function() end)
-    scaleConn:Disconnect()
 
-    -- sampling
+    --// Amostragem
     local acc = 0
     guiConn = RunService.RenderStepped:Connect(function(dt)
         acc += dt
         if acc < 1 / math.max(1, cfg.GuiUpdateHz) then return end
         acc = 0
+        if not root.Visible then return end
+
         local fps = 1 / math.max(emaDt, 1e-4)
         local ping = 0
         pcall(function() ping = LocalPlayer:GetNetworkPing() * 1000 end)
@@ -957,11 +1154,11 @@ local function buildGui()
         fpsVal.Text = tostring(math.floor(fps + 0.5))
         pingSpark.Push(ping); memSpark.Push(mem); fpsSpark.Push(fps)
 
-        rowVals["Game"].Text = "Place " .. tostring(game.PlaceId)
-        rowVals["Username"].Text = LocalPlayer.Name
-        rowVals["Session time"].Text = fmtTime(clock() - sessionStart)
-        rowVals["Effects"].Text = tostring(#effects)
-        rowVals["Editor tabs"].Text = "1"
+        rowVals.Game.Text = "Place " .. tostring(game.PlaceId)
+        rowVals.Username.Text = LocalPlayer.Name
+        rowVals.Session.Text = fmtTime(clock() - sessionStart)
+        rowVals.Effects.Text = tostring(#effects)
+        rowVals.Quality.Text = tostring(qualityOverride or cfg.QualityLevel)
     end)
 
     gui = screen
@@ -1082,13 +1279,44 @@ function Vanta.CreateSettings(user)
     return Vanta
 end
 
+--// Chaves que são lidas ao vivo e não precisam de novo sweep
+local liveOnly = {
+    AfkPulse = true, AfkPulseInterval = true, MovePulse = true, MovePulseInterval = true,
+    KeepAwake = true, KeepAwakeInterval = true, AntiKick = true, Watchdog = true,
+    WatchdogInterval = true, Verbose = true, TargetFPS = true, QualityFloor = true, QualityCeiling = true,
+}
+
+--// Restaura tudo e reaplica com a config atual (desligar uma opção volta ao original)
+local function reconcile()
+    restoreAll()
+    table.clear(pending); head = 1
+    if setFpsCap then fpsChanged = pcall(setFpsCap, cfg.FpsCap) end
+    applyGlobals()
+    fill()
+end
+
 function Vanta.Set(key, value)
-    if defaults[key] == nil then return false end
+    if defaults[key] == nil and key ~= "LightingTechnology" then return false end
     cfg[key] = value
-    if running then
-        if key == "AntiKick" then setupHook() end
+    if not running or key:find("^Gui") or key == "ShowGui" then return true end
+
+    if key == "AntiKick" then
+        setupHook()
+    elseif key == "AntiAfk" then
+        if connIdled then connIdled:Disconnect(); connIdled = nil end
+        if value then
+            connIdled = LocalPlayer.Idled:Connect(function() poke(); prevented += 1 end)
+        end
+    elseif key == "FpsCap" then
+        if setFpsCap then fpsChanged = pcall(setFpsCap, value) end
+    elseif key == "QualityLevel" then
+        qualityOverride = nil
         applyGlobals()
-        fill()
+    elseif liveOnly[key] then
+        -- nothing
+    else
+        if key == "AdaptiveQuality" and not value then qualityOverride = nil end
+        reconcile()
     end
     return true
 end
@@ -1116,10 +1344,9 @@ function Vanta.Stats()
         Prevented = prevented,
         Pulses = pulses,
         AwakePokes = awakePokes,
-        AwakeMode = awakeMode or "indisponivel",
+        AwakeMode = awakeMode or "unavailable",
     }
 end
 
 Vanta.Unload = Unload
-
 return Vanta
