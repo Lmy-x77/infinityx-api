@@ -2,8 +2,6 @@
 
 <img src="Aegis.png" alt="Aegis" width="600" />
 
-# Aegis
-
 **Exploit security, anti-detection, and secure bootstrap library for Luau.**
 
 Single-file. Silent. Reversible. One chained `__namecall` dispatcher, one `__index` hook — plus the loader and service layer your whole script runs on.
