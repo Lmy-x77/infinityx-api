@@ -1,4 +1,9 @@
+[[Pidrilla private](https://t.me/hackingeverythingai)]
+
+```markdown
 <div align="center">
+
+<img src="Aegis/Aegis.png" alt="Aegis" width="600" />
 
 # Aegis
 
@@ -865,6 +870,11 @@ game.__namecall
 
 ## Changelog
 
+### 1.5.1
+- Fixed `__index` Kick hook recursion (`C stack overflow`) caused by accessing `self.ClassName`/`self.UserId` before the `idx` check.
+- `IndexShield` now resolves `ClassName` through the original `__index` instead of `self.ClassName`.
+- Fixed `GcSpoof` feedback loop: `Heartbeat` baseline tracking now captures the real `gcinfo` primitive before hooking.
+
 ### 1.5.0
 - `resolve()` switched to strict opt-in: only keys passed as `true` are enabled; auxiliaries follow their parent.
 - Added `__index` Kick hook on the `game` metatable (closes `LocalPlayer.Kick(...)` bypass).
@@ -906,6 +916,12 @@ game.__namecall
 
 ### 1.0.0
 - Initial release.
+
+---
+
+## License
+
+MIT.
 
 ---
 
