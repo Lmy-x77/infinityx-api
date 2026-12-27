@@ -6,7 +6,7 @@
 
 Single-file. Silent. Reversible. One chained `__namecall` dispatcher, one `__index` hook — plus the loader and service layer your whole script runs on.
 
-![Version](https://img.shields.io/badge/Version-1.5.0-7C5CFF?style=flat-square)
+![Version](https://img.shields.io/badge/Version-1.5.1-7C5CFF?style=flat-square)
 ![Build](https://img.shields.io/badge/Build-Single--File-111111?style=flat-square)
 ![Output](https://img.shields.io/badge/Output-Silent-2EA043?style=flat-square)
 ![Bootstrap](https://img.shields.io/badge/Bootstrap-Built--in-00A2FF?style=flat-square)
