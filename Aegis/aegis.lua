@@ -1,8 +1,7 @@
 -- Aegis | exploit security / anti-detection library + secure bootstrap
--- v1.5.0 — fixed: resolve default, Set re-install, __index Kick, gcSpoof correlacionado,
--- acScore estrutural, hash bootstrap, getsenv/getrawmetatable guard, Unload leak, schema validation, telemetria.
+-- v1.5.1 — fix: __index recursion (C stack overflow), gcSpoof feedback loop
 
-local Aegis = { Version = "1.5.0" }
+local Aegis = { Version = "1.5.1" }
 
 local genv = (getgenv and getgenv()) or shared
 if genv.Aegis and genv.Aegis.Unload then pcall(genv.Aegis.Unload) end
@@ -143,8 +142,6 @@ local function safeloadstring(source, opts)
 end
 
 --============================ SCHEMA ===========================--
--- defaults = schema de tipo + valor de parâmetro. Toggles ausentes = default do schema.
--- (corrigido: resolve agora honra o default do schema, não força false)
 
 local defaults = {
     KickShield       = true,
@@ -271,7 +268,8 @@ local function installSpoof()
     if cfg.GcSpoof and canHook and getrenv then
         pcall(function()
             local renv = getrenv()
-            gcReal = renv.gcinfo() or 0
+            local realGcinfo = renv.gcinfo
+            gcReal = realGcinfo() or 0
             gcBase = gcReal + (cfg.GcAmplitude or 200)
             gcAmp = cfg.GcAmplitude or 200
 
@@ -291,7 +289,7 @@ local function installSpoof()
             addRestore(function() pcall(hookfunction, renv.collectgarbage, oldCollect) end)
 
             addConn(RunService.Heartbeat:Connect(function()
-                local real = renv.gcinfo() or 0
+                local real = realGcinfo() or 0
                 if real > gcReal then gcReal = real end
                 gcBase = gcReal + (cfg.GcAmplitude or 200)
             end))
@@ -787,10 +785,7 @@ local function installMetamethods()
                     indexPlayerOld = oldIdx
                     if setreadonly then pcall(setreadonly, mt, false) end
                     mt.__index = newcclosure(function(self, idx)
-                        if not checkcaller() and typeof(self) == "Instance"
-                            and self.ClassName == "Player"
-                            and self.UserId == LocalPlayer.UserId
-                            and (idx == "Kick" or idx == "kick") then
+                        if (idx == "Kick" or idx == "kick") and not checkcaller() and self == LocalPlayer then
                             stats.Blocked += 1
                             return function() end
                         end
@@ -809,8 +804,9 @@ local function installMetamethods()
 
     if cfg.IndexShield then
         indexOld = hookmetamethod(game, "__index", newcclosure(function(self, idx)
-            if not checkcaller() and typeof(self) == "Instance" then
-                local m = cfg.IndexSpoofs[self.ClassName]
+            if not checkcaller() and cfg.IndexSpoofs then
+                local cls = indexOld(self, "ClassName")
+                local m = cls and cfg.IndexSpoofs[cls]
                 if m and m[idx] ~= nil then
                     stats.Spoofed += 1
                     return m[idx]
