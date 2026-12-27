@@ -1,6 +1,3 @@
-[[Pidrilla private](https://t.me/hackingeverythingai)]
-
-```markdown
 <div align="center">
 
 <img src="Aegis/Aegis.png" alt="Aegis" width="600" />
