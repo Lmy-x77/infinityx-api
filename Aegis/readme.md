@@ -919,10 +919,3 @@ MIT.
 
 For authorized testing and private environments only. You are responsible for how you use it. Unauthorized use may violate platform or experience rules and result in account enforcement.
 ```
-
-**Status block**
-
-- Written: README v1.5.0 completo (inline, pronto pra salvar como `.md` ou `.txt`)
-- Built: not applicable
-- Checked: seções atualizadas para v1.5.0 (opt-in schema, `__index` Kick, `getsenv`/`getrawmetatable` guards, GC correlacionado, `acScore` estrutural, hash bootstrap, `Set` re-install, `Probes`, `Unload` hygiene); troubleshooting com 3 entradas novas; limitations com 3 limites novos; changelog com seção 1.5.0
-- Target: not verified em executor real
