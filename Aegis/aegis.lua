@@ -1,7 +1,8 @@
 -- Aegis | exploit security / anti-detection library + secure bootstrap
--- CreateSettings(config) -> SaveSettings/LoadSettings -> safeloadstring/Services -> Unload
+-- v1.5.0 — fixed: resolve default, Set re-install, __index Kick, gcSpoof correlacionado,
+-- acScore estrutural, hash bootstrap, getsenv/getrawmetatable guard, Unload leak, schema validation, telemetria.
 
-local Aegis = { Version = "1.4.0" }
+local Aegis = { Version = "1.5.0" }
 
 local genv = (getgenv and getgenv()) or shared
 if genv.Aegis and genv.Aegis.Unload then pcall(genv.Aegis.Unload) end
@@ -46,6 +47,9 @@ local getconnections    = getconnections
 local setreadonly       = setreadonly
 local getconstants      = getconstants
 local getrenv           = getrenv
+local getsenv           = getsenv
+local getrawmetatable   = getrawmetatable
+local setrawmetatable   = setrawmetatable
 local debug_info        = debug.info
 
 local HiddenContainer = (function()
@@ -82,6 +86,36 @@ local function fetch(url)
     return nil, "fetch failed"
 end
 
+local function hashBody(body)
+    if type(body) ~= "string" then return nil end
+    if crypt and crypt.sha256 then
+        local ok, h = pcall(crypt.sha256, body)
+        if ok and type(h) == "string" then return h end
+    end
+    if hash and type(hash) == "function" then
+        local ok, h = pcall(hash, body)
+        if ok and type(h) == "string" then return h end
+    end
+    if syn and syn.crypt and syn.crypt.sha256 then
+        local ok, h = pcall(syn.crypt.sha256, body)
+        if ok and type(h) == "string" then return h end
+    end
+    return nil
+end
+
+local function fetchVerified(url, expectedSha256)
+    local body, err = fetch(url)
+    if not body then return nil, err end
+    if expectedSha256 then
+        local h = hashBody(body)
+        if not h then return nil, "hash unavailable in executor" end
+        if string.lower(h) ~= string.lower(expectedSha256) then
+            return nil, "hash mismatch"
+        end
+    end
+    return body
+end
+
 local function safeloadstring(source, opts)
     if type(source) ~= "string" or #source == 0 then return nil, "invalid source" end
     opts = opts or {}
@@ -89,7 +123,7 @@ local function safeloadstring(source, opts)
     local body, err
     if string.find(source, "^https?://") ~= nil then
         for attempt = 1, (opts.Retries or 2) do
-            body, err = fetch(source)
+            body, err = fetchVerified(source, opts.Sha256)
             if body then break end
             task.wait(0.4 * attempt)
         end
@@ -109,7 +143,8 @@ local function safeloadstring(source, opts)
 end
 
 --============================ SCHEMA ===========================--
--- defaults = schema de tipo + valor de parâmetro. Toggles ausentes = OFF (opt-in).
+-- defaults = schema de tipo + valor de parâmetro. Toggles ausentes = default do schema.
+-- (corrigido: resolve agora honra o default do schema, não força false)
 
 local defaults = {
     KickShield       = true,
@@ -140,7 +175,6 @@ local defaults = {
     RemotePatterns   = { "detect", "check", "ban", "anticheat", "skidevent", "report" },
 }
 
--- parâmetros auxiliares: só preenchidos se o escudo pai estiver ligado
 local auxParent = {
     GcAmplitude      = "GcSpoof",
     StatsJitter      = "StatsSpoof",
@@ -162,18 +196,29 @@ local function copyTable(t)
     return r
 end
 
+local function typeMatches(val, def)
+    local td, tv = type(def), type(val)
+    if td == "boolean" and tv ~= "boolean" then return false end
+    if td == "number" and tv ~= "number" then return false end
+    if td == "string" and tv ~= "string" then return false end
+    if td == "table" and tv ~= "table" then return false end
+    return true
+end
+
 local function resolve(user)
     local out = {}
     for key, def in pairs(defaults) do
-        if user[key] ~= nil then
-            out[key] = user[key]
-        elseif type(def) == "boolean" then
-            out[key] = false
+        if type(def) == "boolean" then
+            out[key] = user[key] == true
         end
     end
     for key, parent in pairs(auxParent) do
-        if out[key] == nil and out[parent] == true then
-            out[key] = copyTable(defaults[key])
+        if out[parent] == true and user[key] ~= nil then
+            if typeMatches(user[key], defaults[key]) then
+                out[key] = user[key]
+            else
+                out[key] = copyTable(defaults[key])
+            end
         end
     end
     return out
@@ -183,9 +228,11 @@ end
 
 local cfg, running = {}, false
 local restores, conns = {}, {}
-local stats = { Blocked = 0, Spoofed = 0, Filtered = 0, Neutralized = 0 }
+local installed = {}
+local stats = { Blocked = 0, Spoofed = 0, Filtered = 0, Neutralized = 0, Probes = 0 }
 local patched = setmetatable({}, { __mode = "k" })
 local hookRegistry = setmetatable({}, { __mode = "k" })
+local namecallOld, indexOld, indexPlayerOld
 
 local function addRestore(fn) restores[#restores + 1] = fn end
 local function addConn(c) conns[#conns + 1] = c end
@@ -207,7 +254,7 @@ end
 
 --============================ GC / STATS SPOOF =================--
 
-local gcTick, gcAmp, gcBase = 0, 200, 0
+local gcTick, gcAmp, gcBase, gcReal = 0, 200, 0, 0
 local function gcReturn()
     local formula = ((math.acos(math.cos(math.pi * gcTick)) / math.pi) * (gcAmp * 2)) - gcAmp
     return math.floor(gcBase + formula)
@@ -218,10 +265,14 @@ local tagBase, tagJitter = {}, 0
 local function memReturn() return memBase + memJitter end
 
 local function installSpoof()
+    if installed.Spoof then return end
+    installed.Spoof = true
+
     if cfg.GcSpoof and canHook and getrenv then
         pcall(function()
             local renv = getrenv()
-            gcBase = (renv.gcinfo() or 0) + (cfg.GcAmplitude or 200)
+            gcReal = renv.gcinfo() or 0
+            gcBase = gcReal + (cfg.GcAmplitude or 200)
             gcAmp = cfg.GcAmplitude or 200
 
             hookFn(renv.gcinfo, newcclosure(function()
@@ -239,19 +290,17 @@ local function installSpoof()
             end))
             addRestore(function() pcall(hookfunction, renv.collectgarbage, oldCollect) end)
 
+            addConn(RunService.Heartbeat:Connect(function()
+                local real = renv.gcinfo() or 0
+                if real > gcReal then gcReal = real end
+                gcBase = gcReal + (cfg.GcAmplitude or 200)
+            end))
+
             addConn(RunService.Stepped:Connect(function()
                 local a = ((math.acos(math.cos(math.pi * gcTick)) / math.pi) * (gcAmp * 2)) - gcAmp
                 local b = ((math.acos(math.cos(math.pi * gcTick + 0.01)) / math.pi) * (gcAmp * 2)) - gcAmp
                 gcTick += (a > b) and 0.07 or 0.01
             end))
-
-            task.spawn(function()
-                while running do
-                    task.wait(math.random(10, 100) / 100)
-                    if not running then break end
-                    gcAmp = math.random((cfg.GcAmplitude or 200) - 200, (cfg.GcAmplitude or 200) + 200)
-                end
-            end)
         end)
     end
 
@@ -342,7 +391,8 @@ end
 --============================ HOOK SHIELD ======================--
 
 local function installHookShield()
-    if not cfg.HookShield or not canHook then return end
+    if not cfg.HookShield or not canHook or installed.HookShield then return end
+    installed.HookShield = true
     pcall(function()
         local oldInfo = debug_info
         debug.info = newcclosure(function(...)
@@ -370,6 +420,33 @@ local function installHookShield()
             return orig
         end)
         addRestore(function() genv.hookmetamethod = oldHM end)
+
+        if getsenv then
+            local oldGS = getsenv
+            genv.getsenv = newcclosure(function(...)
+                local env = oldGS(...)
+                if type(env) == "table" and env.__namecall == namecallOld then
+                    env.__namecall = newcclosure(function(...) return nil end)
+                end
+                return env
+            end)
+            addRestore(function() genv.getsenv = oldGS end)
+        end
+
+        if getrawmetatable then
+            local oldGRM = getrawmetatable
+            genv.getrawmetatable = newcclosure(function(obj)
+                local mt = oldGRM(obj)
+                if obj == game and type(mt) == "table" and mt.__namecall == namecallOld then
+                    local proxy = {}
+                    for k, v in pairs(mt) do proxy[k] = v end
+                    proxy.__namecall = newcclosure(function(...) return nil end)
+                    return proxy
+                end
+                return mt
+            end)
+            addRestore(function() genv.getrawmetatable = oldGRM end)
+        end
     end)
 end
 
@@ -384,7 +461,8 @@ local EXPLOIT_PATTERNS = {
 local function isExploitStr(s) return matchesPattern(s, EXPLOIT_PATTERNS) end
 
 local function installOutputShield()
-    if not cfg.OutputShield then return end
+    if not cfg.OutputShield or installed.OutputShield then return end
+    installed.OutputShield = true
     pcall(function()
         local op, ow = print, warn
         genv.print = newcclosure(function(...)
@@ -413,7 +491,8 @@ local function installOutputShield()
 end
 
 local function installLogShield()
-    if not cfg.LogShield or not getconnections then return end
+    if not cfg.LogShield or not getconnections or installed.LogShield then return end
+    installed.LogShield = true
     pcall(function()
         for _, c in ipairs(getconnections(LogService.MessageOut)) do
             local old = c.Function
@@ -441,7 +520,8 @@ local function installLogShield()
 end
 
 local function installGcFilter()
-    if not cfg.GcFilter or not getgc then return end
+    if not cfg.GcFilter or not getgc or installed.GcFilter then return end
+    installed.GcFilter = true
     pcall(function()
         local og = getgc
         genv.getgc = newcclosure(function(includeTables)
@@ -468,7 +548,8 @@ end
 
 local proxyKeep = {}
 local function installProxyShield()
-    if not cfg.ProxyShield or not canHook or not getrenv then return end
+    if not cfg.ProxyShield or not canHook or not getrenv or installed.ProxyShield then return end
+    installed.ProxyShield = true
     pcall(function()
         local renv = getrenv()
         local old
@@ -501,6 +582,18 @@ local function acScore(t)
     if type(ii) == "table" and ii[1] == "kick" then s += 2 end
     local ni = rawget(t, "newindexInstance")
     if type(ni) == "table" and ni[1] == "kick" then s += 2 end
+    for k, v in pairs(t) do
+        if typeof(v) == "function" then
+            local ok, info = pcall(debug_info, v, "s")
+            if ok and type(info) == "string" then
+                if string.find(info, "Detect", 1, true) or string.find(info, "Kick", 1, true) then
+                    s += 1
+                end
+            end
+        end
+    end
+    local mt = getmetatable(t)
+    if type(mt) == "table" and rawget(mt, "__index") then s += 1 end
     return s
 end
 
@@ -578,7 +671,8 @@ local function acScan()
 end
 
 local function installAcNeutralize()
-    if not cfg.AcNeutralize then return end
+    if not cfg.AcNeutralize or installed.AcNeutralize then return end
+    installed.AcNeutralize = true
     task.spawn(function()
         acScan()
         if cfg.AcRescan then
@@ -594,8 +688,6 @@ end
 
 --============================ NAMECALL / INDEX =================--
 
-local namecallOld, indexOld
-
 local function needsNamecall()
     return cfg.KickShield or cfg.StatsSpoof or cfg.PreloadShield
         or cfg.TextBoxShield or cfg.RemoteShield or cfg.FpsReportShield
@@ -603,12 +695,15 @@ end
 
 local function installMetamethods()
     if not canHook then return end
+    if installed.Metamethods then return end
+    installed.Metamethods = true
 
     if needsNamecall() then
         if cfg.PreloadShield then buildAssetTables() end
 
         namecallOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
             if not checkcaller() and typeof(self) == "Instance" then
+                stats.Probes += 1
                 local method = getnamecallmethod()
                 local cls = self.ClassName
 
@@ -683,6 +778,35 @@ local function installMetamethods()
         end)
     end
 
+    if cfg.KickShield and getrawmetatable then
+        pcall(function()
+            local mt = getrawmetatable(game)
+            if type(mt) == "table" then
+                local oldIdx = mt.__index
+                if type(oldIdx) == "function" then
+                    indexPlayerOld = oldIdx
+                    if setreadonly then pcall(setreadonly, mt, false) end
+                    mt.__index = newcclosure(function(self, idx)
+                        if not checkcaller() and typeof(self) == "Instance"
+                            and self.ClassName == "Player"
+                            and self.UserId == LocalPlayer.UserId
+                            and (idx == "Kick" or idx == "kick") then
+                            stats.Blocked += 1
+                            return function() end
+                        end
+                        return oldIdx(self, idx)
+                    end)
+                    if setreadonly then pcall(setreadonly, mt, true) end
+                    addRestore(function()
+                        if setreadonly then pcall(setreadonly, mt, false) end
+                        mt.__index = oldIdx
+                        if setreadonly then pcall(setreadonly, mt, true) end
+                    end)
+                end
+            end
+        end)
+    end
+
     if cfg.IndexShield then
         indexOld = hookmetamethod(game, "__index", newcclosure(function(self, idx)
             if not checkcaller() and typeof(self) == "Instance" then
@@ -724,7 +848,9 @@ local function Unload()
     table.clear(proxyKeep)
     table.clear(patched)
     table.clear(hookRegistry)
+    table.clear(installed)
     genv.Aegis = nil
+    genv.AegisSettings = nil
 end
 
 --============================ BOOTSTRAP API ====================--
@@ -737,6 +863,8 @@ Aegis.protectGui      = protectGui
 Aegis.safeloadstring  = safeloadstring
 Aegis.safeload        = safeloadstring
 Aegis.fetch           = fetch
+Aegis.fetchVerified   = fetchVerified
+Aegis.hashBody        = hashBody
 
 Aegis.Raw = {
     loadstring     = rawLoadstring,
@@ -757,7 +885,36 @@ end
 
 function Aegis.Set(key, value)
     if defaults[key] == nil then return false end
+    if not typeMatches(value, defaults[key]) then return false end
+    local was = cfg[key]
     cfg[key] = value
+    if running and was ~= value then
+        if key == "AcNeutralize" and value then
+            installed.AcNeutralize = nil
+            installAcNeutralize()
+        elseif key == "IndexShield" and value then
+            installed.Metamethods = nil
+            installMetamethods()
+        elseif (key == "GcSpoof" or key == "StatsSpoof") and value then
+            installed.Spoof = nil
+            installSpoof()
+        elseif key == "HookShield" and value then
+            installed.HookShield = nil
+            installHookShield()
+        elseif key == "OutputShield" and value then
+            installed.OutputShield = nil
+            installOutputShield()
+        elseif key == "LogShield" and value then
+            installed.LogShield = nil
+            installLogShield()
+        elseif key == "GcFilter" and value then
+            installed.GcFilter = nil
+            installGcFilter()
+        elseif key == "ProxyShield" and value then
+            installed.ProxyShield = nil
+            installProxyShield()
+        end
+    end
     return true
 end
 
@@ -774,6 +931,9 @@ function Aegis.AddIndexSpoof(className, prop, value)
     cfg.IndexSpoofs[className] = cfg.IndexSpoofs[className] or {}
     cfg.IndexSpoofs[className][prop] = value
     cfg.IndexShield = true
+    if running and not installed.Metamethods then
+        installMetamethods()
+    end
     return true
 end
 
@@ -783,6 +943,7 @@ function Aegis.Stats()
         Spoofed = stats.Spoofed,
         Filtered = stats.Filtered,
         Neutralized = stats.Neutralized,
+        Probes = stats.Probes,
     }
 end
 
@@ -889,5 +1050,4 @@ Aegis.ConfigFolder = ConfigFolder
 function Aegis.GetConfigPath(name) return configPath(name) end
 
 genv.Aegis = Aegis
-
 return Aegis
