@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="Aegis/Aegis.png" alt="Aegis" width="600" />
+<img src="Aegis.png" alt="Aegis" width="600" />
 
 # Aegis
 
