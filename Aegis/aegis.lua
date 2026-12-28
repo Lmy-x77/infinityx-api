@@ -1,5 +1,5 @@
 -- Aegis | exploit security / anti-detection library + secure bootstrap
--- v1.5.1 — fix: __index recursion, gcSpoof feedback loop, HttpGet coercion
+-- v1.5.1 — fix: __index recursion, gcSpoof feedback loop, HttpGet coercion + rawRequest fallback
 
 local Aegis = { Version = "1.5.1" }
 
@@ -73,10 +73,14 @@ local function coerceBody(body)
   if type(body) == "string" then return body end
   if typeof(body) == "Instance" then
     if body:IsA("StringValue") then return body.Value end
-    for _, prop in ipairs({ "Value", "Text", "Body" }) do
+    for _, prop in ipairs({ "Value", "Text", "Body", "Source" }) do
       local ok, v = pcall(function() return body[prop] end)
       if ok and type(v) == "string" and #v > 0 then return v end
     end
+  end
+  if type(body) == "table" then
+    local b = body.Body or body.body
+    if type(b) == "string" and #b > 0 then return b end
   end
   return nil
 end
@@ -85,7 +89,7 @@ local function fetch(url)
   if rawRequest then
     local ok, res = pcall(rawRequest, { Url = url, Method = "GET" })
     if ok and type(res) == "table" then
-      local body = coerceBody(res.Body or res.body)
+      local body = coerceBody(res)
       local code = res.StatusCode or res.status_code
       if (code == nil or code == 200) and body and #body > 0 then
         return body
@@ -718,20 +722,36 @@ local function installMetamethods()
       local method = getnamecallmethod()
 
       if method == "HttpGet" or method == "HttpGetAsync" then
-        local res = namecallOld(self, ...)
-        if typeof(res) == "Instance" then
-          if res:IsA("StringValue") then
-            return res.Value
-          end
-          for _, prop in ipairs({ "Value", "Text", "Body" }) do
-            local ok, v = pcall(function() return res[prop] end)
-            if ok and type(v) == "string" then
-              return v
+        local function extractBody(r)
+          if type(r) == "string" then return r end
+          if typeof(r) == "Instance" then
+            if r:IsA("StringValue") then return r.Value end
+            for _, prop in ipairs({ "Value", "Text", "Body", "Source" }) do
+              local ok, v = pcall(function() return r[prop] end)
+              if ok and type(v) == "string" and #v > 0 then return v end
             end
           end
-          return ""
+          if type(r) == "table" then
+            local b = r.Body or r.body
+            if type(b) == "string" and #b > 0 then return b end
+          end
+          return nil
         end
-        return res
+
+        local okCall, res = pcall(namecallOld, self, ...)
+        local body = okCall and extractBody(res) or nil
+
+        if not body then
+          local url = select(1, ...)
+          if type(url) == "string" and url:match("^https?://") and rawRequest then
+            local okReq, r = pcall(rawRequest, { Url = url, Method = "GET" })
+            if okReq then
+              body = extractBody(r)
+            end
+          end
+        end
+
+        return body
       end
 
       if not checkcaller() and typeof(self) == "Instance" then
