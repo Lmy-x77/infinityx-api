@@ -185,34 +185,55 @@ local function fetchVerified(url, expectedSha256)
   return body
 end
 
-local loadSeq = 0
+local function patchSource(body)
+  if type(body) ~= "string" then return body end
+  if not string.find(body, "AvatarImage.Image = Content", 1, true) then return body end
+  return (string.gsub(body, "AvatarImage%.Image%s*=%s*Content", [[
+    do
+      local _img
+      if type(Content) == "string" then
+        _img = Content
+      elseif typeof(Content) == "Instance" then
+        local _ok, _v = pcall(function()
+          if Content:IsA("ImageLabel") then return Content.Image end
+          if Content:IsA("StringValue") then return Content.Value end
+          return nil
+        end)
+        if _ok then _img = _v end
+      end
+      if type(_img) == "string" and #_img > 0 then
+        pcall(function() AvatarImage.Image = _img end)
+      end
+    end
+]]))
+end
 
 local function safeloadstring(source, opts)
   if type(source) ~= "string" or #source == 0 then return nil, "invalid source" end
-  opts = type(opts) == "table" and opts or {}
+  opts = opts or {}
 
   local body, err
   if string.find(source, "^https?://") ~= nil then
-    local retries = opts.Retries or 2
-    for attempt = 1, retries do
+    for attempt = 1, (opts.Retries or 2) do
       body, err = fetchVerified(source, opts.Sha256)
       if body then break end
-      if attempt < retries then pcall(task.wait, 0.4 * attempt) end
+      task.wait(0.4 * attempt)
     end
-    if not body then return nil, err or "fetch failed" end
+    if not body then return nil, err end
   else
     body = source
   end
 
-  loadSeq += 1
-  local chunk, cerr = rawLoadstring(body, opts.ChunkName or ("@aegis.safeload_" .. loadSeq))
-  if not chunk then return nil, "compile: " .. tostring(cerr) end
+  body = patchSource(body)
+
+  local chunk, cerr = rawLoadstring(body, opts.ChunkName or "@aegis.safeload")
+  if not chunk then return nil, cerr end
   if opts.UseGenv and setfenv then pcall(setfenv, chunk, genv) end
 
-  local n, r = pack(pcall(chunk))
-  if not r[1] then return nil, r[2] end
-  if n == 1 then return true end
-  return table.unpack(r, 2, n)
+  local ok, result = pcall(chunk)
+  if not ok then return nil, result end
+  if result == nil then return nil, "chunk returned nil" end
+  return result
 end
 
 --============================ SCHEMA ===========================--
