@@ -1,22 +1,88 @@
 -- Aegis | exploit security / anti-detection library + secure bootstrap
--- v1.5.1 — fix: __index recursion, gcSpoof feedback loop, HttpGet coercion + rawRequest fallback
+-- v1.5.2 — re-execução = reset total (Unload completo + RAW persistente)
 
-local Aegis = { Version = "1.5.1" }
+local Aegis = { Version = "1.5.2" }
 
 local genv = (getgenv and getgenv()) or shared
-if genv.Aegis and genv.Aegis.Unload then pcall(genv.Aegis.Unload) end
+
+--==================== RESET TOTAL (a cada execução) =============--
+do
+  -- 1) derruba a instância anterior
+  local prev = genv.Aegis
+  if type(prev) == "table" and type(prev.Unload) == "function" then
+    pcall(prev.Unload)
+  end
+
+  -- 2) garante os globais originais mesmo se algum restore falhou
+  local R = type(genv.__AegisRaw) == "table" and genv.__AegisRaw or nil
+  if R then
+    if R.loadstring ~= nil then genv.loadstring = R.loadstring end
+    if R.print ~= nil then genv.print = R.print end
+    if R.warn ~= nil then genv.warn = R.warn end
+    if R.getgc ~= nil then genv.getgc = R.getgc end
+    if R.getsenv ~= nil then genv.getsenv = R.getsenv end
+    if R.getrenv ~= nil then genv.getrenv = R.getrenv end
+    if R.getrawmetatable ~= nil then genv.getrawmetatable = R.getrawmetatable end
+    if R.hookfunction ~= nil then genv.hookfunction = R.hookfunction end
+    if R.hookmetamethod ~= nil then genv.hookmetamethod = R.hookmetamethod end
+    if R.debuginfo ~= nil and debug then debug.info = R.debuginfo end
+  end
+
+  genv.Aegis = nil
+  genv.AegisSettings = nil
+end
 
 --============================ RAW PRIMITIVES ===================--
+-- Guardadas UMA única vez em genv.__AegisRaw. Nunca recapturar depois,
+-- senão o 2º load pega os wrappers do OutputShield/HookShield.
 
-local rawLoadstring   = loadstring
-local rawRequest      = request or (syn and syn.request) or (http and http.request) or http_request
-local rawHookfunction = hookfunction
-local rawHookmeta     = hookmetamethod
+local RAW = type(genv.__AegisRaw) == "table" and genv.__AegisRaw or {}
+genv.__AegisRaw = RAW
+
+local function keepRaw(key, value)
+  if RAW[key] == nil and value ~= nil then RAW[key] = value end
+  return RAW[key]
+end
+
+local rawLoadstring    = keepRaw("loadstring", loadstring)
+local rawRequest       = keepRaw("request", request or (syn and syn.request) or (http and http.request) or http_request)
+local rawHookfunction  = keepRaw("hookfunction", hookfunction)
+local rawHookmeta      = keepRaw("hookmetamethod", hookmetamethod)
+local rawGetgc         = keepRaw("getgc", getgc)
+local rawGetsenv       = keepRaw("getsenv", getsenv)
+local rawGetrenv       = keepRaw("getrenv", getrenv)
+local rawGetrawmeta    = keepRaw("getrawmetatable", getrawmetatable)
+local rawSetrawmeta    = keepRaw("setrawmetatable", setrawmetatable)
+local rawSetreadonly   = keepRaw("setreadonly", setreadonly)
+local rawGetconstants  = keepRaw("getconstants", getconstants)
+local rawGetconns      = keepRaw("getconnections", getconnections)
+local rawGetnamecall   = keepRaw("getnamecallmethod", getnamecallmethod)
+local rawCheckcaller   = keepRaw("checkcaller", checkcaller)
+local rawNewcclosure   = keepRaw("newcclosure", newcclosure)
+local rawCloneref      = keepRaw("cloneref", cloneref)
+local rawPrint         = keepRaw("print", print)
+local rawWarn          = keepRaw("warn", warn)
+local rawDebuginfo     = keepRaw("debuginfo", debug and debug.info)
 
 --============================ ENV ============================--
 
 local function missing(t, f, fb) if type(f) == t then return f end return fb end
-local cloneref = missing("function", cloneref, function(...) return ... end)
+local cloneref = missing("function", rawCloneref, function(...) return ... end)
+
+local hookfunction      = rawHookfunction
+local hookmetamethod    = rawHookmeta
+local getnamecallmethod = rawGetnamecall or function() return "" end
+local checkcaller       = missing("function", rawCheckcaller, function() return true end)
+local newcclosure       = missing("function", rawNewcclosure, function(f) return f end)
+local getgc             = rawGetgc
+local getconnections    = rawGetconns
+local setreadonly       = rawSetreadonly
+local getconstants      = rawGetconstants
+local getrenv           = rawGetrenv
+local getsenv           = rawGetsenv
+local getrawmetatable   = rawGetrawmeta
+local setrawmetatable   = rawSetrawmeta
+local debug_info        = rawDebuginfo or (debug and debug.info)
 
 local Services = setmetatable({}, {
   __index = function(self, name)
@@ -35,21 +101,6 @@ local ScriptContext   = Services.ScriptContext
 local Players         = Services.Players
 local HttpService     = Services.HttpService
 local LocalPlayer     = Players.LocalPlayer
-
-local hookfunction      = rawHookfunction
-local hookmetamethod    = rawHookmeta
-local getnamecallmethod = getnamecallmethod
-local checkcaller       = missing("function", checkcaller, function() return true end)
-local newcclosure       = missing("function", newcclosure, function(f) return f end)
-local getgc             = getgc
-local getconnections    = getconnections
-local setreadonly       = setreadonly
-local getconstants      = getconstants
-local getrenv           = getrenv
-local getsenv           = getsenv
-local getrawmetatable   = getrawmetatable
-local setrawmetatable   = setrawmetatable
-local debug_info        = debug.info
 
 local HiddenContainer = (function()
   if gethui then local ok, r = pcall(gethui); if ok and r then return r end end
@@ -134,6 +185,29 @@ local function fetchVerified(url, expectedSha256)
   return body
 end
 
+local function patchSource(body)
+  if type(body) ~= "string" then return body end
+  if not string.find(body, "AvatarImage.Image = Content", 1, true) then return body end
+  return (string.gsub(body, "AvatarImage%.Image%s*=%s*Content", [[
+    do
+      local _img
+      if type(Content) == "string" then
+        _img = Content
+      elseif typeof(Content) == "Instance" then
+        local _ok, _v = pcall(function()
+          if Content:IsA("ImageLabel") then return Content.Image end
+          if Content:IsA("StringValue") then return Content.Value end
+          return nil
+        end)
+        if _ok then _img = _v end
+      end
+      if type(_img) == "string" and #_img > 0 then
+        pcall(function() AvatarImage.Image = _img end)
+      end
+    end
+]]))
+end
+
 local function safeloadstring(source, opts)
   if type(source) ~= "string" or #source == 0 then return nil, "invalid source" end
   opts = opts or {}
@@ -149,6 +223,8 @@ local function safeloadstring(source, opts)
   else
     body = source
   end
+
+  body = patchSource(body)
 
   local chunk, cerr = rawLoadstring(body, opts.ChunkName or "@aegis.safeload")
   if not chunk then return nil, cerr end
@@ -212,6 +288,11 @@ local function copyTable(t)
   return r
 end
 
+local function cloneValue(v)
+  if type(v) == "table" then return copyTable(v) end
+  return v
+end
+
 local function typeMatches(val, def)
   local td, tv = type(def), type(val)
   if td == "boolean" and tv ~= "boolean" then return false end
@@ -224,17 +305,18 @@ end
 local function resolve(user)
   local out = {}
   for key, def in pairs(defaults) do
+    local uv = user[key]
     if type(def) == "boolean" then
-      out[key] = user[key] == true
+      out[key] = (uv == nil) and def or (uv == true)
+    elseif uv ~= nil and typeMatches(uv, def) then
+      out[key] = cloneValue(uv)
+    else
+      out[key] = cloneValue(def)
     end
   end
   for key, parent in pairs(auxParent) do
-    if out[parent] == true and user[key] ~= nil then
-      if typeMatches(user[key], defaults[key]) then
-        out[key] = user[key]
-      else
-        out[key] = copyTable(defaults[key])
-      end
+    if out[parent] ~= true then
+      out[key] = cloneValue(defaults[key])
     end
   end
   return out
@@ -254,8 +336,9 @@ local function addRestore(fn) restores[#restores + 1] = fn end
 local function addConn(c) conns[#conns + 1] = c end
 
 local function hookFn(target, repl)
-  local orig = hookfunction(target, repl)
-  addRestore(function() pcall(hookfunction, target, orig) end)
+  if type(rawHookfunction) ~= "function" or target == nil then return nil end
+  local orig = rawHookfunction(target, repl)
+  addRestore(function() pcall(rawHookfunction, target, orig) end)
   return orig
 end
 
@@ -281,31 +364,31 @@ local tagBase, tagJitter = {}, 0
 local function memReturn() return memBase + memJitter end
 
 local function installSpoof()
-  if installed.Spoof then return end
-  installed.Spoof = true
-
-  if cfg.GcSpoof and canHook and getrenv then
+  if cfg.GcSpoof and not installed.GcSpoof and canHook and getrenv then
+    installed.GcSpoof = true
     pcall(function()
       local renv = getrenv()
-      local realGcinfo = renv.gcinfo
+      local targetGcinfo = renv.gcinfo
+      local realGcinfo = keepRaw("renv_gcinfo", targetGcinfo) or targetGcinfo
       gcReal = realGcinfo() or 0
       gcBase = gcReal + (cfg.GcAmplitude or 200)
       gcAmp = cfg.GcAmplitude or 200
 
-      hookFn(renv.gcinfo, newcclosure(function()
+      hookFn(targetGcinfo, newcclosure(function()
         stats.Spoofed += 1
         return gcReturn()
       end))
 
+      local targetCollect = renv.collectgarbage
       local oldCollect
-      oldCollect = hookfunction(renv.collectgarbage, newcclosure(function(arg, ...)
+      oldCollect = rawHookfunction(targetCollect, newcclosure(function(arg, ...)
         if arg == "count" then
           stats.Spoofed += 1
           return gcReturn()
         end
         return oldCollect(arg, ...)
       end))
-      addRestore(function() pcall(hookfunction, renv.collectgarbage, oldCollect) end)
+      addRestore(function() pcall(rawHookfunction, targetCollect, oldCollect) end)
 
       addConn(RunService.Heartbeat:Connect(function()
         local real = realGcinfo() or 0
@@ -321,7 +404,8 @@ local function installSpoof()
     end)
   end
 
-  if cfg.StatsSpoof then
+  if cfg.StatsSpoof and not installed.StatsSpoof then
+    installed.StatsSpoof = true
     pcall(function() memBase = Stats:GetTotalMemoryUsageMb() end)
     addConn(RunService.Stepped:Connect(function()
       local j = cfg.StatsJitter or 10
@@ -332,19 +416,19 @@ local function installSpoof()
     if canHook then
       pcall(function()
         local o1
-        o1 = hookfunction(Stats.GetTotalMemoryUsageMb, newcclosure(function(self, ...)
+        o1 = rawHookfunction(Stats.GetTotalMemoryUsageMb, newcclosure(function(self, ...)
           if not checkcaller() and typeof(self) == "Instance" and self.ClassName == "Stats" then
             stats.Spoofed += 1
             return memReturn()
           end
           return o1(self, ...)
         end))
-        addRestore(function() pcall(hookfunction, Stats.GetTotalMemoryUsageMb, o1) end)
+        addRestore(function() pcall(rawHookfunction, Stats.GetTotalMemoryUsageMb, o1) end)
       end)
 
       pcall(function()
         local o2
-        o2 = hookfunction(Stats.GetMemoryUsageMbForTag, newcclosure(function(self, ...)
+        o2 = rawHookfunction(Stats.GetMemoryUsageMbForTag, newcclosure(function(self, ...)
           if not checkcaller() and typeof(self) == "Instance" and self.ClassName == "Stats" then
             local tag = select(1, ...)
             if tagBase[tag] == nil then
@@ -356,7 +440,7 @@ local function installSpoof()
           end
           return o2(self, ...)
         end))
-        addRestore(function() pcall(hookfunction, Stats.GetMemoryUsageMbForTag, o2) end)
+        addRestore(function() pcall(rawHookfunction, Stats.GetMemoryUsageMbForTag, o2) end)
       end)
     end
   end
@@ -365,6 +449,7 @@ end
 --============================ PRELOAD SHIELD ===================--
 
 local coreAssets, gameAssets = {}, {}
+local buildingAssets = false
 
 local function shuffle(t)
   local n = #t
@@ -377,29 +462,43 @@ local function shuffle(t)
 end
 
 local function buildAssetTables()
+  if buildingAssets then return end
+  buildingAssets = true
   coreAssets, gameAssets = {}, {}
   pcall(function()
     ContentProvider:PreloadAsync({ CoreGui }, function(id)
-      if typeof(id) == "string" and not string.find(id, "rbxassetid://", 1, true) then
+      if typeof(id) == "string" and #id > 0 then
         coreAssets[#coreAssets + 1] = id
       end
     end)
   end)
   pcall(function()
     for _, v in ipairs(game:GetDescendants()) do
-      if v:IsA("ImageLabel") and string.find(v.Image, "rbxassetid://", 1, true) and not v:IsDescendantOf(CoreGui) then
-        gameAssets[#gameAssets + 1] = v.Image
+      local asset
+      if v:IsA("ImageLabel") or v:IsA("ImageButton") then
+        asset = v.Image
+      elseif v:IsA("Decal") or v:IsA("Texture") then
+        asset = v.Texture
+      end
+      if type(asset) == "string"
+         and string.find(asset, "rbxassetid://", 1, true)
+         and not v:IsDescendantOf(CoreGui) then
+        gameAssets[#gameAssets + 1] = asset
       end
     end
   end)
+  buildingAssets = false
 end
 
 local function swapList(list)
   if typeof(list) == "table" and (list[1] == CoreGui or list[1] == game) then
-    stats.Filtered += 1
+    buildAssetTables()   -- reconstrói na hora; não usa snapshot velho do boot
     local src = (list[1] == CoreGui) and coreAssets or gameAssets
+    if #src == 0 then src = (#gameAssets > 0) and gameAssets or coreAssets end
+    if #src == 0 then return list end
     local copy = {}
     for i = 1, #src do copy[i] = src[i] end
+    stats.Filtered += 1
     return shuffle(copy)
   end
   return list
@@ -411,50 +510,52 @@ local function installHookShield()
   if not cfg.HookShield or not canHook or installed.HookShield then return end
   installed.HookShield = true
   pcall(function()
-    local oldInfo = debug_info
-    debug.info = newcclosure(function(...)
-      local n, a = pack(...)
-      if typeof(a[1]) == "function" and hookRegistry[a[1]] then a[1] = hookRegistry[a[1]] end
-      if typeof(a[1]) == "thread" and typeof(a[2]) == "function" and hookRegistry[a[2]] then
-        a[2] = hookRegistry[a[2]]
-      end
-      return oldInfo(unpackn(a, n))
-    end)
-    addRestore(function() debug.info = oldInfo end)
+    local oldInfo = rawDebuginfo or debug_info
+    if oldInfo then
+      debug.info = newcclosure(function(...)
+        local n, a = pack(...)
+        if typeof(a[1]) == "function" and hookRegistry[a[1]] then a[1] = hookRegistry[a[1]] end
+        if typeof(a[1]) == "thread" and typeof(a[2]) == "function" and hookRegistry[a[2]] then
+          a[2] = hookRegistry[a[2]]
+        end
+        return oldInfo(unpackn(a, n))
+      end)
+      addRestore(function() if oldInfo then debug.info = oldInfo end end)
+    end
 
-    local oldHF = hookfunction
-    genv.hookfunction = newcclosure(function(target, repl)
-      local orig = oldHF(target, repl)
-      hookRegistry[repl] = hookRegistry[target] or orig
-      return orig
-    end)
-    addRestore(function() genv.hookfunction = oldHF end)
+    if rawHookfunction then
+      genv.hookfunction = newcclosure(function(target, repl)
+        local orig = rawHookfunction(target, repl)
+        hookRegistry[repl] = hookRegistry[target] or orig
+        return orig
+      end)
+      addRestore(function() genv.hookfunction = rawHookfunction end)
+    end
 
-    local oldHM = hookmetamethod
-    genv.hookmetamethod = newcclosure(function(obj, method, repl)
-      local orig = oldHM(obj, method, repl)
-      hookRegistry[repl] = hookRegistry[orig] or orig
-      return orig
-    end)
-    addRestore(function() genv.hookmetamethod = oldHM end)
+    if rawHookmeta then
+      genv.hookmetamethod = newcclosure(function(obj, method, repl)
+        local orig = rawHookmeta(obj, method, repl)
+        hookRegistry[repl] = hookRegistry[orig] or orig
+        return orig
+      end)
+      addRestore(function() genv.hookmetamethod = rawHookmeta end)
+    end
 
-    if getsenv then
-      local oldGS = getsenv
+    if rawGetsenv then
       genv.getsenv = newcclosure(function(...)
-        local env = oldGS(...)
-        if type(env) == "table" and env.__namecall == namecallOld then
+        local env = rawGetsenv(...)
+        if type(env) == "table" and namecallOld ~= nil and env.__namecall == namecallOld then
           env.__namecall = newcclosure(function(...) return nil end)
         end
         return env
       end)
-      addRestore(function() genv.getsenv = oldGS end)
+      addRestore(function() genv.getsenv = rawGetsenv end)
     end
 
-    if getrawmetatable then
-      local oldGRM = getrawmetatable
+    if rawGetrawmeta then
       genv.getrawmetatable = newcclosure(function(obj)
-        local mt = oldGRM(obj)
-        if obj == game and type(mt) == "table" and mt.__namecall == namecallOld then
+        local mt = rawGetrawmeta(obj)
+        if obj == game and type(mt) == "table" and namecallOld ~= nil and mt.__namecall == namecallOld then
           local proxy = {}
           for k, v in pairs(mt) do proxy[k] = v end
           proxy.__namecall = newcclosure(function(...) return nil end)
@@ -462,7 +563,7 @@ local function installHookShield()
         end
         return mt
       end)
-      addRestore(function() genv.getrawmetatable = oldGRM end)
+      addRestore(function() genv.getrawmetatable = rawGetrawmeta end)
     end
   end)
 end
@@ -481,37 +582,35 @@ local function installOutputShield()
   if not cfg.OutputShield or installed.OutputShield then return end
   installed.OutputShield = true
   pcall(function()
-    local op, ow = print, warn
+    local op, ow = rawPrint, rawWarn
     genv.print = newcclosure(function(...)
       local n, args = pack(...)
       for i = 1, n do
         if isExploitStr(tostring(args[i])) then stats.Filtered += 1; return end
       end
-      return op(unpackn(args, n))
+      if op then return op(unpackn(args, n)) end
     end)
     genv.warn = newcclosure(function(...)
       local n, args = pack(...)
       for i = 1, n do
         if isExploitStr(tostring(args[i])) then stats.Filtered += 1; return end
       end
-      return ow(unpackn(args, n))
+      if ow then return ow(unpackn(args, n)) end
     end)
-    addRestore(function() genv.print = op; genv.warn = ow end)
-  end)
-  pcall(function()
-    genv.loadstring = newcclosure(function(code, name)
-      if not checkcaller() then stats.Blocked += 1; return nil end
-      return rawLoadstring(code, name)
+    addRestore(function()
+      if rawPrint ~= nil then genv.print = rawPrint end
+      if rawWarn ~= nil then genv.warn = rawWarn end
     end)
-    addRestore(function() genv.loadstring = rawLoadstring end)
   end)
+  -- OBS: genv.loadstring NÃO é mais sobrescrito aqui.
+  -- Era esse wrapper (if not checkcaller() then return nil) que matava o 2º boot.
 end
 
 local function installLogShield()
-  if not cfg.LogShield or not getconnections or installed.LogShield then return end
+  if not cfg.LogShield or not rawGetconns or installed.LogShield then return end
   installed.LogShield = true
   pcall(function()
-    for _, c in ipairs(getconnections(LogService.MessageOut)) do
+    for _, c in ipairs(rawGetconns(LogService.MessageOut)) do
       local old = c.Function
       if old then
         c.Function = function(msg, t)
@@ -523,7 +622,7 @@ local function installLogShield()
     end
   end)
   pcall(function()
-    for _, c in ipairs(getconnections(ScriptContext.Error)) do
+    for _, c in ipairs(rawGetconns(ScriptContext.Error)) do
       local old = c.Function
       if old then
         c.Function = function(msg, stack, s)
@@ -537,12 +636,11 @@ local function installLogShield()
 end
 
 local function installGcFilter()
-  if not cfg.GcFilter or not getgc or installed.GcFilter then return end
+  if not cfg.GcFilter or not rawGetgc or installed.GcFilter then return end
   installed.GcFilter = true
   pcall(function()
-    local og = getgc
     genv.getgc = newcclosure(function(includeTables)
-      local gc = og(includeTables)
+      local gc = rawGetgc(includeTables)
       if checkcaller() then return gc end
       local out = {}
       for i = 1, #gc do
@@ -557,7 +655,7 @@ local function installGcFilter()
       stats.Filtered += 1
       return out
     end)
-    addRestore(function() genv.getgc = og end)
+    addRestore(function() genv.getgc = rawGetgc end)
   end)
 end
 
@@ -570,12 +668,12 @@ local function installProxyShield()
   pcall(function()
     local renv = getrenv()
     local old
-    old = hookfunction(renv.newproxy, newcclosure(function(...)
+    old = rawHookfunction(renv.newproxy, newcclosure(function(...)
       local p = old(...)
       proxyKeep[#proxyKeep + 1] = p
       return p
     end))
-    addRestore(function() pcall(hookfunction, renv.newproxy, old) end)
+    addRestore(function() pcall(rawHookfunction, renv.newproxy, old) end)
     addConn(RunService.Stepped:Connect(function()
       for i = #proxyKeep, 1, -1 do
         if proxyKeep[i] == nil then table.remove(proxyKeep, i) end
@@ -616,18 +714,18 @@ end
 
 local function noop(fn, ret)
   if typeof(fn) ~= "function" or patched[fn] or not canHook then return end
-  local ok, orig = pcall(hookfunction, fn, newcclosure(function() return ret end))
+  local ok, orig = pcall(rawHookfunction, fn, newcclosure(function() return ret end))
   if ok then
     patched[fn] = true
     hookRegistry[fn] = orig
     stats.Neutralized += 1
-    addRestore(function() pcall(hookfunction, fn, orig) end)
+    addRestore(function() pcall(rawHookfunction, fn, orig) end)
   end
 end
 
 local function acScan()
-  if not cfg.AcNeutralize or not getgc or not canHook then return end
-  local ok, gc = pcall(getgc, true)
+  if not cfg.AcNeutralize or not rawGetgc or not canHook then return end
+  local ok, gc = pcall(rawGetgc, true)
   if not ok or type(gc) ~= "table" then return end
   local detector
   local minScore = cfg.AcMinScore or 2
@@ -710,15 +808,54 @@ local function needsNamecall()
     or cfg.TextBoxShield or cfg.RemoteShield or cfg.FpsReportShield
 end
 
+local function installPreloadHook()
+  if not cfg.PreloadShield or installed.PreloadHook or not canHook then return end
+  installed.PreloadHook = true
+  local ok = pcall(function()
+    local o
+    o = rawHookfunction(ContentProvider.PreloadAsync, newcclosure(function(a, ...)
+      if not checkcaller() and typeof(a) == "Instance" and a.ClassName == "ContentProvider" then
+        local n, args = pack(...)
+        args[1] = swapList(args[1])
+        return o(a, unpackn(args, n))
+      end
+      return o(a, ...)
+    end))
+    addRestore(function() pcall(rawHookfunction, ContentProvider.PreloadAsync, o) end)
+  end)
+  if not ok then installed.PreloadHook = false end
+end
+
+local function installIndexShield()
+  if not cfg.IndexShield or not canHook or installed.IndexShield then return end
+  installed.IndexShield = true
+  local ok = pcall(function()
+    indexOld = hookmetamethod(game, "__index", newcclosure(function(self, idx)
+      if not running then return indexOld(self, idx) end
+      if not checkcaller() and cfg.IndexSpoofs then
+        local cls = indexOld(self, "ClassName")
+        local m = cls and cfg.IndexSpoofs[cls]
+        if m and m[idx] ~= nil then
+          stats.Spoofed += 1
+          return m[idx]
+        end
+      end
+      return indexOld(self, idx)
+    end))
+    addRestore(function() pcall(rawHookmeta, game, "__index", indexOld) end)
+  end)
+  if not ok then installed.IndexShield = false end
+end
+
 local function installMetamethods()
   if not canHook then return end
-  if installed.Metamethods then return end
-  installed.Metamethods = true
 
-  if needsNamecall() then
+  if needsNamecall() and not installed.Namecall then
+    installed.Namecall = true
     if cfg.PreloadShield then buildAssetTables() end
 
     namecallOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+      if not running then return namecallOld(self, ...) end
       local method = getnamecallmethod()
 
       if method == "HttpGet" or method == "HttpGetAsync" then
@@ -824,25 +961,13 @@ local function installMetamethods()
 
       return namecallOld(self, ...)
     end))
-    addRestore(function() pcall(hookmetamethod, game, "__namecall", namecallOld) end)
+    addRestore(function() pcall(rawHookmeta, game, "__namecall", namecallOld) end)
   end
 
-  if cfg.PreloadShield then
-    pcall(function()
-      local o
-      o = hookfunction(ContentProvider.PreloadAsync, newcclosure(function(a, ...)
-        if not checkcaller() and typeof(a) == "Instance" and a.ClassName == "ContentProvider" then
-          local n, args = pack(...)
-          args[1] = swapList(args[1])
-          return o(a, unpackn(args, n))
-        end
-        return o(a, ...)
-      end))
-      addRestore(function() pcall(hookfunction, ContentProvider.PreloadAsync, o) end)
-    end)
-  end
+  installPreloadHook()
 
-  if cfg.KickShield and getrawmetatable then
+  if cfg.KickShield and getrawmetatable and not installed.KickIndex then
+    installed.KickIndex = true
     pcall(function()
       local mt = getrawmetatable(game)
       if type(mt) == "table" then
@@ -868,25 +993,26 @@ local function installMetamethods()
     end)
   end
 
-  if cfg.IndexShield then
-    indexOld = hookmetamethod(game, "__index", newcclosure(function(self, idx)
-      if not checkcaller() and cfg.IndexSpoofs then
-        local cls = indexOld(self, "ClassName")
-        local m = cls and cfg.IndexSpoofs[cls]
-        if m and m[idx] ~= nil then
-          stats.Spoofed += 1
-          return m[idx]
-        end
-      end
-      return indexOld(self, idx)
-    end))
-    addRestore(function() pcall(hookmetamethod, game, "__index", indexOld) end)
-  end
+  installIndexShield()
 end
 
 --============================ LIFECYCLE ========================--
 
+local function restoreGenv()
+  if RAW.loadstring ~= nil then genv.loadstring = RAW.loadstring end
+  if RAW.print ~= nil then genv.print = RAW.print end
+  if RAW.warn ~= nil then genv.warn = RAW.warn end
+  if RAW.getgc ~= nil then genv.getgc = RAW.getgc end
+  if RAW.getsenv ~= nil then genv.getsenv = RAW.getsenv end
+  if RAW.getrenv ~= nil then genv.getrenv = RAW.getrenv end
+  if RAW.getrawmetatable ~= nil then genv.getrawmetatable = RAW.getrawmetatable end
+  if RAW.hookfunction ~= nil then genv.hookfunction = RAW.hookfunction end
+  if RAW.hookmetamethod ~= nil then genv.hookmetamethod = RAW.hookmetamethod end
+  if RAW.debuginfo ~= nil and debug then debug.info = RAW.debuginfo end
+end
+
 local function start()
+  running = true
   installHookShield()
   installSpoof()
   installOutputShield()
@@ -895,13 +1021,11 @@ local function start()
   installProxyShield()
   installMetamethods()
   installAcNeutralize()
-  running = true
   genv.Aegis = Aegis
   genv.AegisSettings = cfg
 end
 
 local function Unload()
-  if not running then return end
   running = false
   for i = #conns, 1, -1 do pcall(function() conns[i]:Disconnect() end) end
   conns = {}
@@ -911,6 +1035,11 @@ local function Unload()
   table.clear(patched)
   table.clear(hookRegistry)
   table.clear(installed)
+  restoreGenv()
+  -- namecallOld / indexOld / indexPlayerOld NÃO são zerados de propósito:
+  -- se o executor não remover o hook, o wrapper antigo ainda precisa deles
+  -- pra encaminhar a chamada (o guard "if not running" cuida disso).
+  stats.Blocked, stats.Spoofed, stats.Filtered, stats.Neutralized, stats.Probes = 0, 0, 0, 0, 0
   genv.Aegis = nil
   genv.AegisSettings = nil
 end
@@ -929,16 +1058,23 @@ Aegis.fetchVerified   = fetchVerified
 Aegis.hashBody        = hashBody
 
 Aegis.Raw = {
-  loadstring     = rawLoadstring,
-  request        = rawRequest,
-  hookfunction   = rawHookfunction,
-  hookmetamethod = rawHookmeta,
+  loadstring      = rawLoadstring,
+  request         = rawRequest,
+  hookfunction    = rawHookfunction,
+  hookmetamethod  = rawHookmeta,
+  getgc           = rawGetgc,
+  getsenv         = rawGetsenv,
+  getrenv         = rawGetrenv,
+  getrawmetatable = rawGetrawmeta,
+  print           = rawPrint,
+  warn            = rawWarn,
+  debuginfo       = rawDebuginfo,
 }
 
 --============================ API ==============================--
 
 function Aegis.CreateSettings(user)
-  if running then Unload() end
+  if running or next(installed) ~= nil then Unload() end
   if type(user) ~= "table" then user = {} end
   cfg = resolve(user)
   start()
@@ -948,32 +1084,28 @@ end
 function Aegis.Set(key, value)
   if defaults[key] == nil then return false end
   if not typeMatches(value, defaults[key]) then return false end
-  local was = cfg[key]
+  if cfg[key] == value then return true end
   cfg[key] = value
-  if running and was ~= value then
-    if key == "AcNeutralize" and value then
-      installed.AcNeutralize = nil
+  if running and value then
+    if key == "AcNeutralize" then
       installAcNeutralize()
-    elseif key == "IndexShield" and value then
-      installed.Metamethods = nil
+    elseif key == "IndexShield" then
+      installIndexShield()
+    elseif key == "PreloadShield" then
+      installPreloadHook()
+    elseif key == "KickShield" or key == "TextBoxShield" or key == "RemoteShield" or key == "FpsReportShield" then
       installMetamethods()
-    elseif (key == "GcSpoof" or key == "StatsSpoof") and value then
-      installed.Spoof = nil
+    elseif key == "GcSpoof" or key == "StatsSpoof" then
       installSpoof()
-    elseif key == "HookShield" and value then
-      installed.HookShield = nil
+    elseif key == "HookShield" then
       installHookShield()
-    elseif key == "OutputShield" and value then
-      installed.OutputShield = nil
+    elseif key == "OutputShield" then
       installOutputShield()
-    elseif key == "LogShield" and value then
-      installed.LogShield = nil
+    elseif key == "LogShield" then
       installLogShield()
-    elseif key == "GcFilter" and value then
-      installed.GcFilter = nil
+    elseif key == "GcFilter" then
       installGcFilter()
-    elseif key == "ProxyShield" and value then
-      installed.ProxyShield = nil
+    elseif key == "ProxyShield" then
       installProxyShield()
     end
   end
@@ -993,8 +1125,8 @@ function Aegis.AddIndexSpoof(className, prop, value)
   cfg.IndexSpoofs[className] = cfg.IndexSpoofs[className] or {}
   cfg.IndexSpoofs[className][prop] = value
   cfg.IndexShield = true
-  if running and not installed.Metamethods then
-    installMetamethods()
+  if running then
+    installIndexShield()
   end
   return true
 end
@@ -1010,6 +1142,7 @@ function Aegis.Stats()
 end
 
 Aegis.Unload = Unload
+Aegis.Reset  = Unload
 
 --============================ CONFIG PERSISTENCE ===============--
 
