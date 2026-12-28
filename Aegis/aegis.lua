@@ -698,66 +698,76 @@ local function installMetamethods()
 
     if needsNamecall() then
         if cfg.PreloadShield then buildAssetTables() end
+            namecallOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+                if not checkcaller() and typeof(self) == "Instance" then
+                    stats.Probes += 1
+                    local method = getnamecallmethod()
 
-        namecallOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-            if not checkcaller() and typeof(self) == "Instance" then
-                stats.Probes += 1
-                local method = getnamecallmethod()
-                local cls = self.ClassName
-
-                if cfg.KickShield and cls == "Player" and (method == "Kick" or method == "kick") then
-                    if self.UserId == LocalPlayer.UserId then
-                        stats.Blocked += 1
-                        return nil
-                    end
-                end
-
-                if cfg.StatsSpoof and cls == "Stats" then
-                    if method == "GetTotalMemoryUsageMb" or method == "getTotalMemoryUsageMb" then
-                        stats.Spoofed += 1
-                        return memReturn()
-                    end
-                    if method == "GetMemoryUsageMbForTag" or method == "getMemoryUsageMbForTag" then
-                        local tag = select(1, ...)
-                        if tagBase[tag] == nil then
-                            local ok, val = pcall(namecallOld, self, ...)
-                            tagBase[tag] = ok and val or 0
+                    local function getClass()
+                        if indexPlayerOld then
+                            local ok, cls = pcall(indexPlayerOld, self, "ClassName")
+                            if ok and type(cls) == "string" then return cls end
                         end
-                        stats.Spoofed += 1
-                        return (tagBase[tag] or 0) + tagJitter
+                        return self.ClassName
+                    end
+
+                    if cfg.KickShield and (method == "Kick" or method == "kick") then
+                        if self == LocalPlayer then
+                            stats.Blocked += 1
+                            return nil
+                        end
+                    end
+
+                    if cfg.StatsSpoof and getClass() == "Stats" then
+                        if method == "GetTotalMemoryUsageMb" or method == "getTotalMemoryUsageMb" then
+                            stats.Spoofed += 1
+                            return memReturn()
+                        end
+                        if method == "GetMemoryUsageMbForTag" or method == "getMemoryUsageMbForTag" then
+                            local tag = select(1, ...)
+                            if tagBase[tag] == nil then
+                                local ok, val = pcall(namecallOld, self, ...)
+                                tagBase[tag] = ok and val or 0
+                            end
+                            stats.Spoofed += 1
+                            return (tagBase[tag] or 0) + tagJitter
+                        end
+                    end
+
+                    if cfg.PreloadShield and (method == "PreloadAsync" or method == "preloadAsync") then
+                        if getClass() == "ContentProvider" then
+                            local n, args = pack(...)
+                            args[1] = swapList(args[1])
+                            return namecallOld(self, unpackn(args, n))
+                        end
+                    end
+
+                    if cfg.TextBoxShield and method == "GetFocusedTextBox" then
+                        if getClass() == "UserInputService" then
+                            local tb = namecallOld(self)
+                            if tb and typeof(tb) == "Instance" and tb:IsDescendantOf(HiddenContainer) then
+                                stats.Blocked += 1
+                                return nil
+                            end
+                            return tb
+                        end
+                    end
+
+                    if method == "FireServer" or method == "fireServer" then
+                        local first = select(1, ...)
+                        if cfg.FpsReportShield and first == "ReportPhysicsFPS" then
+                            stats.Blocked += 1
+                            return nil
+                        end
+                        if cfg.RemoteShield and matchesPattern(tostring(self), cfg.RemotePatterns) then
+                            stats.Blocked += 1
+                            return nil
+                        end
                     end
                 end
 
-                if cfg.PreloadShield and cls == "ContentProvider" and (method == "PreloadAsync" or method == "preloadAsync") then
-                    local n, args = pack(...)
-                    args[1] = swapList(args[1])
-                    return namecallOld(self, unpackn(args, n))
-                end
-
-                if cfg.TextBoxShield and cls == "UserInputService" and method == "GetFocusedTextBox" then
-                    local tb = namecallOld(self)
-                    if tb and typeof(tb) == "Instance" and tb:IsDescendantOf(HiddenContainer) then
-                        stats.Blocked += 1
-                        return nil
-                    end
-                    return tb
-                end
-
-                if method == "FireServer" or method == "fireServer" then
-                    local first = select(1, ...)
-                    if cfg.FpsReportShield and first == "ReportPhysicsFPS" then
-                        stats.Blocked += 1
-                        return nil
-                    end
-                    if cfg.RemoteShield and matchesPattern(tostring(self), cfg.RemotePatterns) then
-                        stats.Blocked += 1
-                        return nil
-                    end
-                end
-            end
-
-            return namecallOld(self, ...)
-        end))
+                return namecallOld(self, ...)
+            end))
         addRestore(function() pcall(hookmetamethod, game, "__namecall", namecallOld) end)
     end
 
