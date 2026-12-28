@@ -238,6 +238,11 @@ local function copyTable(t)
   return r
 end
 
+local function cloneValue(v)
+  if type(v) == "table" then return copyTable(v) end
+  return v
+end
+
 local function typeMatches(val, def)
   local td, tv = type(def), type(val)
   if td == "boolean" and tv ~= "boolean" then return false end
@@ -250,19 +255,18 @@ end
 local function resolve(user)
   local out = {}
   for key, def in pairs(defaults) do
+    local uv = user[key]
     if type(def) == "boolean" then
-      -- antes: user[key] == true -> default nunca valia e booleanas desligavam
-      out[key] = (user[key] == nil) and def or (user[key] == true)
+      out[key] = (uv == nil) and def or (uv == true)
+    elseif uv ~= nil and typeMatches(uv, def) then
+      out[key] = cloneValue(uv)
+    else
+      out[key] = cloneValue(def)
     end
   end
   for key, parent in pairs(auxParent) do
-    if out[parent] == true then
-      local uv = user[key]
-      if uv ~= nil and typeMatches(uv, defaults[key]) then
-        out[key] = copyTable(uv)
-      else
-        out[key] = copyTable(defaults[key])
-      end
+    if out[parent] ~= true then
+      out[key] = cloneValue(defaults[key])
     end
   end
   return out
