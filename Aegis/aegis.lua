@@ -69,19 +69,34 @@ local function unpackn(t, n) return table.unpack(t, 1, n) end
 
 --============================ SECURE LOADER ====================--
 
+local function coerceBody(body)
+  if type(body) == "string" then return body end
+  if typeof(body) == "Instance" then
+    if body:IsA("StringValue") then return body.Value end
+    for _, prop in ipairs({ "Value", "Text", "Body" }) do
+      local ok, v = pcall(function() return body[prop] end)
+      if ok and type(v) == "string" and #v > 0 then return v end
+    end
+  end
+  return nil
+end
+
 local function fetch(url)
   if rawRequest then
     local ok, res = pcall(rawRequest, { Url = url, Method = "GET" })
     if ok and type(res) == "table" then
-      local body = res.Body or res.body
+      local body = coerceBody(res.Body or res.body)
       local code = res.StatusCode or res.status_code
-      if (code == nil or code == 200) and type(body) == "string" and #body > 0 then
+      if (code == nil or code == 200) and body and #body > 0 then
         return body
       end
     end
   end
   local ok, body = pcall(function() return game:HttpGet(url) end)
-  if ok and type(body) == "string" and #body > 0 then return body end
+  if ok then
+    local coerced = coerceBody(body)
+    if coerced and #coerced > 0 then return coerced end
+  end
   return nil, "fetch failed"
 end
 
